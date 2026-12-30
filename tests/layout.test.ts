@@ -3,8 +3,10 @@ import { test } from 'node:test';
 import { buildApartment, fileSlug, parseApartment, pointInRoom, readStored, roomForPreset, rotateAngle, snapCoordinate, validPlacements } from '../src/layout.ts';
 import { avalonDogpatch } from '../src/data/apartments/avalon-dogpatch.ts';
 import { furnitureById } from '../src/data/furniture.ts';
+import { oneBedroomTemplate } from '../src/data/room-templates.ts';
 import { addFurnitureSet, restoreLayout } from '../src/comparison.ts';
 import { fitWarnings, wallBoxes } from '../src/collision.ts';
+import { labelFits, planScale } from '../src/scene-overlay.ts';
 import type { Point } from '../src/types/apartment.ts';
 
 test('Avalon plan round-trips and includes all requested pieces', () => {
@@ -18,6 +20,32 @@ test('Avalon plan round-trips and includes all requested pieces', () => {
   assert.equal(tv.z, sofa.z);
   assert.equal(rotateAngle(tv.rotation - sofa.rotation), 180);
   assert.deepEqual(furnitureById.get(tv.catalogId)?.dimensions, [49, 24, 60]);
+});
+
+test('Avalon west windows form two pairs and the balcony has a solid half wall', () => {
+  const west = avalonDogpatch.walls.find(w => w.start[0] === 0 && w.start[1] === 0 && w.end[0] === 0)!;
+  const windows = west.openings!.filter(o => o.type === 'window');
+  assert.equal(windows.length, 4);
+  const gap = (index: number) => windows[index + 1].offset - (windows[index].offset + windows[index].width);
+  assert.ok(gap(1) > Math.max(gap(0), gap(2)));
+  assert.ok(avalonDogpatch.walls.some(w => w.height === 3.5 && w.start[1] === w.end[1] && !w.openings?.length));
+  assert.ok(avalonDogpatch.fixtures.some(f => f.type === 'linen-cabinet'));
+  assert.throws(() => parseApartment(JSON.stringify({ ...avalonDogpatch, fixtures: [{ ...avalonDogpatch.fixtures[0], type: 'invalid' }] })), /supported type/);
+});
+
+test('projected labels must fit the canvas and leave a gap from higher-priority pills', () => {
+  const label = { left: 5, top: 5, right: 30, bottom: 25 };
+  assert.equal(labelFits(label, [], 100, 100), true);
+  assert.equal(labelFits(label, [{ left: 32, top: 5, right: 57, bottom: 25 }], 100, 100), false);
+  assert.equal(labelFits({ ...label, left: -3 }, [], 100, 100), false);
+  assert.equal(labelFits(label, [{ left: 33, top: 5, right: 58, bottom: 25 }], 100, 100), true);
+});
+
+test('plan scale selects a round distance and stays calibrated through zoom', () => {
+  assert.deepEqual(planScale(8), { feet: 10, pixels: 80 });
+  assert.deepEqual(planScale(12.5), { feet: 5, pixels: 62.5 });
+  assert.equal(planScale(0), undefined);
+  assert.equal(planScale(NaN), undefined);
 });
 
 test('Avalon interior area, bedroom envelope, and access match the reference', () => {
@@ -37,7 +65,7 @@ test('Avalon interior area, bedroom envelope, and access match the reference', (
   assert.ok(doors.some(w => w.start[1] === upper[1] && w.end[1] === upper[1]));
   assert.ok(doors.some(w => w.start[0] === upper[0] && w.end[0] === upper[0] &&
     w.openings!.every(o => w.start[1] + o.offset > lower[1])));
-  assert.equal(avalonDogpatch.walls.flatMap(w => w.openings ?? []).filter(o => o.type === 'window').length, 3);
+  assert.equal(avalonDogpatch.walls.flatMap(w => w.openings ?? []).filter(o => o.type === 'window').length, 7);
   assert.deepEqual([...fitWarnings(avalonDogpatch.defaultFurniture, wallBoxes(avalonDogpatch))], []);
 });
 
@@ -154,4 +182,41 @@ test('furniture-set tools size, migrate, and populate all individual pieces with
   assert.deepEqual(restoreLayout(custom, JSON.stringify({ version: 2, pieces: result.pieces })), JSON.parse(JSON.stringify(result.pieces)));
   assert.ok(!validPlacements([{ ...desk, dimensions: [61, 0, 30] }]));
   assert.deepEqual(restoreLayout(custom, '[]'), []);
+});
+
+test('the 1BR builder template places all furniture in clear, usable groups', () => {
+  const plan = buildApartment('Template flat', 0, oneBedroomTemplate, 'template');
+  const { pieces, needsFit } = addFurnitureSet(plan, []);
+  assert.equal(pieces.length, 13);
+  assert.equal(needsFit, 0);
+  assert.equal(fitWarnings(pieces, wallBoxes(plan)).size, 0);
+  const piece = (name: string) => pieces.find(p => p.catalogId === name)!;
+  const relative = (item: string, anchor: string) => {
+    const a = piece(anchor), b = piece(item), r = a.rotation * Math.PI / 180;
+    const dx = b.x - a.x, dz = b.z - a.z;
+    return [(dx * Math.cos(r) + dz * Math.sin(r)), (dx * Math.sin(r) - dz * Math.cos(r))];
+  };
+  const [chairSide, chairFront] = relative('chair', 'desk');
+  assert.ok(Math.abs(chairSide) < .01 && chairFront > 2);
+  assert.equal(piece('chair').rotation, piece('desk').rotation);
+  const [tableSide, tableFront] = relative('coffee-table', 'loveseat');
+  const [tvSide, tvFront] = relative('tv', 'loveseat');
+  assert.ok(Math.abs(tableSide) < .01 && Math.abs(tvSide) < .01 && tableFront > 3 && tvFront - tableFront > 4);
+  assert.equal(rotateAngle(piece('tv').rotation - piece('loveseat').rotation), 180);
+  const [left, leftFront] = relative('nightstand-1', 'bed');
+  const [right, rightFront] = relative('nightstand-2', 'bed');
+  assert.ok(left < -3 && right > 3 && leftFront < -2 && rightFront < -2);
+  const dresser = piece('dresser'), tall = piece('tall-dresser');
+  assert.equal(dresser.rotation, tall.rotation);
+  assert.ok(Math.hypot(tall.x - dresser.x, tall.z - dresser.z) < 3);
+});
+
+test('tight rooms fall back without dropping pieces or moving existing furniture', () => {
+  const plan = buildApartment('Tiny flat', 0, [{ label: 'Living room', width: 3, depth: 3, material: 'wood' }], 'tiny');
+  const desk = { id: 'desk', catalogId: 'desk', x: 1, z: 1, rotation: 15 };
+  const result = addFurnitureSet(plan, [desk]);
+  assert.equal(result.added, 12);
+  assert.equal(result.pieces[0], desk);
+  assert.ok(result.needsFit > 0);
+  assert.equal(addFurnitureSet(plan, result.pieces).added, 0);
 });

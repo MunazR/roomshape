@@ -116,7 +116,8 @@ function wallOpening(parent: T.Group, opening: Opening, thickness: number, limit
   }
   const finish = '#82958c';
   if (limit <= bottom + .1) {
-    box(parent, width, .07, thickness * 1.06, center, limit + .05, 0, finish);
+    box(parent, width, .07, thickness * 1.06, center, limit + .05, 0, limit < .3 ? '#425f62' : finish);
+    if (limit < .3) box(parent, width - .12, .02, thickness * .54, center, limit + .09, 0, '#bbd8d3');
     return;
   }
   const top = Math.min(bottom + height, limit);
@@ -165,7 +166,7 @@ export function apartmentMesh(plan: ApartmentPlan) {
     const sections = wallSections(wall);
     const dx = wall.end[0] - wall.start[0], dz = wall.end[1] - wall.start[1];
     for (const [parent, maxHeight, paint] of [
-      [cutaway, 2.12, '#eae4d7'], [complete, wall.height, '#eae4d7'], [flat, .24, '#69786d'],
+      [cutaway, wall.height <= 3.5 ? wall.height : 2.12, '#eae4d7'], [complete, wall.height, '#eae4d7'], [flat, .24, '#69786d'],
     ] as const) {
       const group = new T.Group();
       group.position.set(wall.start[0], 0, -wall.start[1]);

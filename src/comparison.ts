@@ -1,5 +1,6 @@
 import { avalonDogpatch } from './data/apartments/avalon-dogpatch.ts';
 import { furnitureById } from './data/furniture.ts';
+import { fitWarnings, wallBoxes } from './collision.ts';
 import { pointInRoom, roomForPreset, rotateAngle, validPlacements } from './layout.ts';
 import type { ApartmentPlan, Placement, Point, Room } from './types/apartment.ts';
 
@@ -46,9 +47,18 @@ function halfSize(piece: Placement) {
   return [(Math.abs(w * Math.cos(a)) + Math.abs(d * Math.sin(a))) / 24, (Math.abs(w * Math.sin(a)) + Math.abs(d * Math.cos(a))) / 24];
 }
 
-function findSpot(room: Room, piece: Placement, others: Placement[]) {
+function roomBounds(room: Room) {
   const xs = room.vertices.map(([x]) => x), zs = room.vertices.map(([, z]) => z);
-  const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
+  return { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
+}
+
+function fitsRoom(room: Room, piece: Placement) {
+  const [w, d] = halfSize(piece);
+  return [-1, 1].every(i => [-1, 1].every(j => pointInRoom([piece.x + i * (w + .15), piece.z + j * (d + .15)], room.vertices)));
+}
+
+function findSpot(room: Room, piece: Placement, others: Placement[], walls: ReturnType<typeof wallBoxes>) {
+  const { minX, maxX, minZ, maxZ } = roomBounds(room);
   const obstacles = others.filter(p => !p.hidden).map(p => ({ p, half: halfSize(p) }));
   for (const rotation of [piece.rotation, piece.rotation + 90]) {
     const [w, d] = halfSize({ ...piece, rotation });
@@ -56,7 +66,8 @@ function findSpot(room: Room, piece: Placement, others: Placement[]) {
     const stepX = Math.max(.5, (maxX - minX) / 80), stepZ = Math.max(.5, (maxZ - minZ) / 80);
     for (let z = maxZ - d - edge; z >= minZ + d + edge; z -= stepZ) {
       for (let x = minX + w + edge; x <= maxX - w - edge; x += stepX) {
-        if (![-1, 1].every(i => [-1, 1].every(j => pointInRoom([x + i * (w + .15), z + j * (d + .15)], room.vertices)))) continue;
+        const candidate = { ...piece, x, z, rotation };
+        if (!fitsRoom(room, candidate) || fitWarnings([candidate], walls).size) continue;
         if (obstacles.some(({ p, half }) => Math.abs(p.x - x) < w + half[0] + .24 && Math.abs(p.z - z) < d + half[1] + .24)) continue;
         return { x, z, rotation };
       }
@@ -64,20 +75,76 @@ function findSpot(room: Room, piece: Placement, others: Placement[]) {
   }
 }
 
+function footprint(piece: Placement) {
+  return (piece.dimensions ?? furnitureById.get(piece.catalogId)!.dimensions).slice(0, 2).map(inches => inches / 12);
+}
+
+function placeGroup(room: Room, group: Placement[], existing: Placement[], walls: ReturnType<typeof wallBoxes>, offsets: (sizes: number[][]) => [number, number, number][]) {
+  const { minX, maxX, minZ, maxZ } = roomBounds(room);
+  const sizes = group.map(footprint);
+  const positions = offsets(sizes);
+  const edge = .38;
+  for (const rotation of [0, 90, 270, 180]) {
+    const a = rotation * Math.PI / 180;
+    const cos = Math.round(Math.cos(a)), sin = Math.round(Math.sin(a));
+    const [halfW, halfD] = halfSize({ ...group[0], rotation });
+    const wallX = sin < 0 ? minX + halfW + edge : sin > 0 ? maxX - halfW - edge : (minX + maxX) / 2;
+    const wallZ = cos < 0 ? minZ + halfD + edge : cos > 0 ? maxZ - halfD - edge : (minZ + maxZ) / 2;
+    const span = sin ? maxZ - minZ : maxX - minX;
+    for (let i = 0; i <= Math.min(80, Math.floor(span / .5)); i++) {
+      const shift = Math.ceil(i / 2) * .5 * (i % 2 ? -1 : 1);
+      const candidates = group.map((piece, index) => {
+        const [side, front, angle] = positions[index];
+        return { ...piece, x: wallX + cos * (shift + side) + sin * front, z: wallZ + sin * (shift + side) - cos * front, rotation: rotateAngle(rotation + angle) };
+      });
+      if (!candidates.every(piece => fitsRoom(room, piece))) continue;
+      const warnings = fitWarnings([...existing, ...candidates], walls);
+      if (candidates.every(piece => !warnings.has(piece.id))) return candidates;
+    }
+  }
+}
+
 export function addFurnitureSet(plan: ApartmentPlan, existing: Placement[], templates = avalonDogpatch.defaultFurniture) {
   const pieces = [...existing];
   const needed = avalonDogpatch.defaultFurniture.filter(template => !existing.some(p => p.catalogId === template.catalogId));
+  const pending = new Map(needed.map(template => {
+    const source = templates.find(p => p.catalogId === template.catalogId && p.id === template.catalogId) ??
+      templates.find(p => p.catalogId === template.catalogId) ?? template;
+    return [template.catalogId, { ...template, id: existing.some(p => p.id === template.id) ? globalThis.crypto.randomUUID() : template.id, dimensions: source.dimensions }];
+  }));
+  const walls = wallBoxes(plan);
+  const living = roomForPreset(plan, 'living'), bedroom = roomForPreset(plan, 'bedroom');
+  function group(room: Room | undefined, ids: string[], offsets: Parameters<typeof placeGroup>[4]) {
+    const items = ids.map(id => pending.get(id));
+    if (!room || !items.every(item => item !== undefined)) return;
+    const placed = placeGroup(room, items, pieces, walls, offsets);
+    if (!placed) return;
+    pieces.push(...placed);
+    ids.forEach(id => pending.delete(id));
+  }
+  group(living, ['loveseat', 'coffee-table', 'tv'], ([[, sofaDepth], [, tableDepth], [, tvDepth]]) => [
+    [0, 0, 0], [0, sofaDepth / 2 + 1.5 + tableDepth / 2, 0],
+    [0, sofaDepth / 2 + 1.5 + tableDepth + 2.5 + tvDepth / 2, 180],
+  ]);
+  group(bedroom, ['bed', 'nightstand-1', 'nightstand-2'], ([[bedWidth, bedDepth], [leftWidth, leftDepth], [rightWidth, rightDepth]]) => [
+    [0, 0, 0], [-(bedWidth + leftWidth) / 2 - .27, (leftDepth - bedDepth) / 2, 0],
+    [(bedWidth + rightWidth) / 2 + .27, (rightDepth - bedDepth) / 2, 0],
+  ]);
+  group(living, ['desk', 'chair'], ([[, deskDepth], [, chairDepth]]) => [
+    [0, 0, 0], [0, (deskDepth + chairDepth) / 2 + .18, 0],
+  ]);
+  group(bedroom, ['dresser', 'tall-dresser'], ([[width, depth], [tallWidth, tallDepth]]) => [
+    [0, 0, 0], [(width + tallWidth) / 2 + .27, (tallDepth - depth) / 2, 0],
+  ]);
   let needsFit = 0;
-  for (const template of needed) {
-    const item = furnitureById.get(template.catalogId)!;
-    const source = templates.find(p => p.catalogId === item.id && p.id === item.id) ?? templates.find(p => p.catalogId === item.id) ?? template;
-    const piece: Placement = { ...template, id: pieces.some(p => p.id === template.id) ? globalThis.crypto.randomUUID() : template.id, dimensions: source.dimensions };
-    const preferred = item.group === 'Living' ? roomForPreset(plan, 'living') : item.group === 'Bedroom' ? roomForPreset(plan, 'bedroom') :
+  for (const piece of pending.values()) {
+    const item = furnitureById.get(piece.catalogId)!;
+    const preferred = item.group === 'Living' ? living : item.group === 'Bedroom' ? bedroom :
       plan.rooms.find(r => /\b(entry|foyer)\b/i.test(r.label));
     const rooms = preferred ? [preferred, ...plan.rooms.filter(r => r !== preferred)] : plan.rooms;
     let spot;
     for (const room of rooms) {
-      spot = findSpot(room, piece, pieces);
+      spot = findSpot(room, piece, pieces, walls);
       if (spot) break;
     }
     if (!spot) {

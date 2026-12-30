@@ -32,7 +32,7 @@ const optional = (v: unknown, check: (v: unknown) => boolean) => v === undefined
 const uniqueIds = (items: unknown[]) => new Set(items.map(item => (item as Entry).id)).size === items.length;
 const floors = ['wood', 'tile', 'concrete'];
 const openingTypes = ['window', 'door', 'balcony-door'];
-const fixtures = ['counter', 'island', 'stove', 'sink', 'dishwasher', 'fridge', 'washer-dryer', 'bathtub', 'toilet', 'vanity', 'railing'];
+const fixtures = ['counter', 'island', 'stove', 'sink', 'dishwasher', 'fridge', 'washer-dryer', 'bathtub', 'toilet', 'vanity', 'linen-cabinet', 'railing'];
 
 function listingUrl(v: unknown) {
   if (!string(v)) return false;

@@ -299,7 +299,6 @@ export function App() {
             <div className="scene-badge"><span /> INTERACTIVE MODEL</div>
             <button title="Recenter view" aria-label="Recenter view" className="recenter icon-button" onClick={() => setView(camera.preset)}><Maximize size={17} /></button>
             {warnings.size > 0 && <div className="fit-status" role="status"><TriangleAlert size={14} /> {warnings.size} fit {warnings.size === 1 ? 'warning' : 'warnings'}</div>}
-            {!selected && <div className="scene-scale"><span /> FEET / APPROX.</div>}
             {selected && details && <div className="canvas-actions" aria-label="Selected piece actions">
               <strong title={details.name}>{details.shortName}</strong>
               {selectedWarnings && <span className="fit-tray" title={selectedWarnings.join(' · ')}><TriangleAlert size={14} /> {selectedWarnings[0]}{selectedWarnings.length > 1 && ` +${selectedWarnings.length - 1}`}</span>}

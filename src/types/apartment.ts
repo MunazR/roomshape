@@ -2,7 +2,7 @@ export type Point = [x: number, z: number];
 export type FloorMaterial = 'wood' | 'tile' | 'concrete';
 export type OpeningType = 'window' | 'door' | 'balcony-door';
 export type FurnitureDimensions = [width: number, depth: number, height: number];
-export type FixtureType = 'counter' | 'island' | 'stove' | 'sink' | 'dishwasher' | 'fridge' | 'washer-dryer' | 'bathtub' | 'toilet' | 'vanity' | 'railing';
+export type FixtureType = 'counter' | 'island' | 'stove' | 'sink' | 'dishwasher' | 'fridge' | 'washer-dryer' | 'bathtub' | 'toilet' | 'vanity' | 'linen-cabinet' | 'railing';
 export const wallSides = ['South', 'North', 'West', 'East'] as const;
 
 export interface RoomDraft {

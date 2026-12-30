@@ -152,6 +152,28 @@ export function furnitureMesh(item: FurnitureItem) {
   return g;
 }
 
+export function furniturePlanDetail(item: FurnitureItem) {
+  if (item.model !== 'bookcase' && item.model !== 'tv') return;
+  const detail = new T.Group();
+  const [w, d, h] = item.dimensions.map(value => value / 12);
+  if (item.model === 'bookcase') {
+    box(detail, w, .035, d, 0, h + .018, 0, '#453930', .02);
+    box(detail, w * .94, .03, d * .78, 0, h + .045, 0, '#9d7a5b');
+    const spines = ['#decda5', '#748b7b', '#d39a7a', '#eee1c0', '#899da8', '#c0a071', '#a66a57', '#a9aa8b'];
+    spines.forEach((color, i) => {
+      const depth = d * (.44 + .12 * (i % 3));
+      box(detail, w * .092, .03, depth, w * (-.375 + i * .104), h + .07, d * .35 - depth / 2, color);
+    });
+  } else {
+    box(detail, w * .67, .02, d * .88, 0, h + .01, 0, '#515d59', .045);
+    box(detail, w * .61, .023, d * .77, 0, h + .028, 0, '#87928c', .045);
+    box(detail, w * .99, .025, d * .25, 0, h + .049, .06, '#2a383b', .033);
+    box(detail, w * .94, .025, d * .07, 0, h + .069, d * .15, '#c1ceca', .016);
+  }
+  detail.traverse(object => { if (object instanceof T.Mesh) object.castShadow = object.receiveShadow = false; });
+  return detail;
+}
+
 export function fixtureMesh(f: Fixture) {
   const g = new T.Group();
   const w = f.width, d = f.depth;
@@ -179,8 +201,10 @@ export function fixtureMesh(f: Fixture) {
       box(g, .28, .08, .08, -w * .32, 3.38, 0, steel, .036);
       break;
     case 'dishwasher':
-      box(g, w, 2.66, d, 0, 1.34, .08, steel, .045);
-      box(g, w * .65, .06, .075, 0, 2.41, -d / 2 - .024, metal, .026);
+      box(g, w - .03, 2.82, d, 0, 1.41, 0, '#b6bcb6', .035);
+      box(g, w, .14, d, 0, 2.89, 0, '#dddacf', .024);
+      box(g, w - .11, .13, .06, 0, 2.72, d / 2, metal, .015);
+      box(g, w * .74, .065, .08, 0, 2.55, d / 2 + .035, steel, .022);
       break;
     case 'fridge':
       box(g, w, 5.65, d, 0, 2.825, 0, '#b8bdb8', .085);
@@ -213,6 +237,13 @@ export function fixtureMesh(f: Fixture) {
       box(g, w + .02, .13, d + .04, 0, 2.775, 0, white, .042);
       box(g, w * .6, .042, d * .65, 0, 2.851, .11, '#c2cfca', .14);
       cylinder(g, .049, .052, .30, 0, 2.99, -d * .39, steel);
+      break;
+    case 'linen-cabinet':
+      box(g, w, 5.5, d, 0, 2.75, 0, '#ded9cb', .035);
+      for (const y of [1.37, 4.1]) {
+        box(g, w - .10, 2.6, .075, 0, y, d / 2, white, .018);
+        box(g, .055, .27, .08, w * .28, y, d / 2 + .045, '#6d7770', .022);
+      }
       break;
     case 'railing':
       box(g, w, .12, .17, 0, 3.41, 0, metal, .02);

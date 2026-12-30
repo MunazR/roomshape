@@ -3,7 +3,9 @@ import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { apartmentMesh, disposeMeshes, planBounds } from './architecture';
 import { furnitureById } from './data/furniture';
-import { furnitureMesh } from './models';
+import { furnitureMesh, furniturePlanDetail } from './models';
+import { labelFits, planScale } from './scene-overlay';
+import type { ScreenRect } from './scene-overlay';
 import { pointInRoom, roomForPreset, snapCoordinate } from './layout';
 import type { ApartmentPlan, Placement, Point } from './types/apartment';
 
@@ -26,7 +28,7 @@ const fov = 39;
 const tangent = Math.tan(T.MathUtils.degToRad(fov / 2));
 const fromPoint = ([x, z]: Point, height = 0) => new T.Vector3(x, height, -z);
 
-function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, apartment: ApartmentPlan, current: () => Props) {
+function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, scaleRoot: HTMLDivElement, apartment: ApartmentPlan, current: () => Props) {
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
   renderer.shadowMap.enabled = true;
@@ -75,7 +77,7 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, apart
 
   const architecture = apartmentMesh(apartment);
   scene.add(architecture.root);
-  const objects = new Map<string, { catalogId: string; mesh: T.Group }>();
+  const objects = new Map<string, { catalogId: string; mesh: T.Group; detail?: T.Group }>();
   const marker = new T.LineLoop(new T.BufferGeometry(), new T.LineBasicMaterial({ color: '#254d3b', depthTest: false }));
   marker.renderOrder = 10;
   marker.position.y = .065;
@@ -91,6 +93,9 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, apart
   const roomLabels = apartment.rooms.map(room => {
     const node = document.createElement('span');
     node.className = 'scene-label';
+    node.style.visibility = 'hidden';
+    const secondary = /\b(?:entry|closet|hallway|storage|utility)\b|^W\/D$/i.test(room.label);
+    if (secondary) node.classList.add('secondary-label');
     const title = document.createElement('b');
     title.textContent = room.label;
     node.append(title);
@@ -101,8 +106,30 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, apart
     }
     labelRoot.append(node);
     const point = room.labelAt ?? room.vertices.reduce<Point>((out, [x,z]) => [out[0] + x / room.vertices.length, out[1] + z / room.vertices.length], [0, 0]);
-    return { node, point: fromPoint(point, .13) };
+    return { node, point: fromPoint(point, .13), priority: secondary ? 0 : room.dimensionText ? 2 : 1, width: node.offsetWidth, height: node.offsetHeight };
+  }).sort((a, b) => b.priority - a.priority);
+  const labelResize = new ResizeObserver(entries => {
+    for (const { target } of entries) {
+      const label = roomLabels.find(item => item.node === target);
+      if (label) { label.width = label.node.offsetWidth; label.height = label.node.offsetHeight; }
+    }
   });
+  for (const { node } of roomLabels) labelResize.observe(node);
+  const scaleBar = scaleRoot.querySelector('i')!;
+  const scaleText = scaleRoot.querySelector('span')!;
+  let previousScale = '';
+
+  function updateScale() {
+    const scale = camera === orthographic ? planScale(height * orthographic.zoom / (orthographic.top - orthographic.bottom)) : undefined;
+    const text = scale ? `${scale.feet} ft · approx.` : current().snap ? '6″ snap grid · approx.' : 'Grid snap off · approx.';
+    const barWidth = scale ? `${scale.pixels.toFixed(2)}px` : '';
+    const next = text + barWidth;
+    if (next === previousScale) return;
+    previousScale = next;
+    scaleBar.hidden = !scale;
+    scaleBar.style.width = barWidth;
+    scaleText.textContent = text;
+  }
 
   function aspect() { return width / height; }
 
@@ -188,9 +215,11 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, apart
       if (entry?.catalogId !== p.catalogId) {
         if (entry) { scene.remove(entry.mesh); disposeMeshes(entry.mesh); }
         const mesh = furnitureMesh(item);
+        const detail = furniturePlanDetail(item);
+        if (detail) { detail.visible = camera === orthographic; mesh.add(detail); }
         mesh.userData.placementId = p.id;
         scene.add(mesh);
-        entry = { catalogId: p.catalogId, mesh };
+        entry = { catalogId: p.catalogId, mesh, detail };
         objects.set(p.id, entry);
         changed = true;
       }
@@ -291,7 +320,7 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, apart
     if (event.button !== 0 || !event.isPrimary || animation) return;
     aim(event);
     const meshes = [...objects.values()].map(entry => entry.mesh).filter(mesh => mesh.visible);
-    let piece: T.Object3D | undefined = ray.intersectObjects(meshes, true)[0]?.object;
+    let piece: T.Object3D | undefined = ray.intersectObjects(meshes, true).find(({ object }) => object.parent?.visible)?.object;
     while (piece && !piece.userData.placementId) piece = piece.parent ?? undefined;
     if (!piece || !ray.ray.intersectPlane(floor, hit)) {
       emptyStart = [event.clientX, event.clientY];
@@ -368,12 +397,30 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, apart
         animation = undefined;
       }
     } else if (!drag) controls.update();
+    for (const { detail } of objects.values()) if (detail) detail.visible = camera === orthographic;
     renderer.render(scene, camera);
-    for (const { node, point } of roomLabels) {
-      if (!current().labels) { node.hidden = true; continue; }
+    updateScale();
+    const shown: ScreenRect[] = [];
+    const labelsEnabled = current().labels;
+    for (const label of roomLabels) {
+      const { node, point } = label;
+      if (!labelsEnabled) { node.style.visibility = 'hidden'; continue; }
       projected.copy(point).project(camera);
-      node.hidden = projected.z > 1 || Math.abs(projected.x) > .98 || Math.abs(projected.y) > .96;
-      if (!node.hidden) node.style.transform = `translate(${(projected.x + 1) * width / 2}px,${(1 - projected.y) * height / 2}px) translate(-50%,-50%)`;
+      const x = (projected.x + 1) * width / 2, y = (1 - projected.y) * height / 2;
+      let visible = false;
+      if (projected.z >= -1 && projected.z <= 1) {
+        const step = label.height + 4;
+        for (const offset of label.priority ? [0, -step, step] : [0]) {
+          const dy = y + offset;
+          const rect = { left: x - label.width / 2, right: x + label.width / 2, top: dy - label.height / 2, bottom: dy + label.height / 2 };
+          if (!labelFits(rect, shown, width, height)) continue;
+          shown.push(rect);
+          node.style.transform = `translate(${x}px,${dy}px) translate(-50%,-50%)`;
+          visible = true;
+          break;
+        }
+      }
+      node.style.visibility = visible ? 'visible' : 'hidden';
     }
     raf = requestAnimationFrame(render);
   }
@@ -392,6 +439,7 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, apart
     dispose() {
       cancelAnimationFrame(raf);
       resizeObserver.disconnect();
+      labelResize.disconnect();
       controls.dispose();
       for (const entry of objects.values()) disposeMeshes(entry.mesh);
       architecture.dispose();
@@ -410,14 +458,16 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, apart
 export function PlanScene(props: Props) {
   const container = useRef<HTMLDivElement>(null);
   const labels = useRef<HTMLDivElement>(null);
+  const scale = useRef<HTMLDivElement>(null);
   const stage = useRef<ReturnType<typeof createStage> | null>(null);
   const latest = useRef(props);
   latest.current = props;
   const [error, setError] = useState(false);
 
   useEffect(() => {
+    setError(false);
     try {
-      const instance = createStage(container.current!, labels.current!, props.apartment, () => latest.current);
+      const instance = createStage(container.current!, labels.current!, scale.current!, props.apartment, () => latest.current);
       stage.current = instance;
       latest.current.onFocusReady(instance.focus);
       return () => {
@@ -437,6 +487,7 @@ export function PlanScene(props: Props) {
 
   return <div className="plan-scene" ref={container}>
     <div className="scene-labels" ref={labels} aria-hidden="true" />
+    <div className="scene-scale" ref={scale} hidden={error}><i hidden /><span /></div>
     {error && <div className="scene-error" role="alert">The floor plan needs WebGL. Try enabling hardware acceleration or opening Roomshape in a different browser.</div>}
   </div>;
 }

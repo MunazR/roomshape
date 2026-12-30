@@ -2,17 +2,11 @@ import { Download, Plus, Upload, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { buildApartment, fileSlug, parseApartment } from './layout';
+import { oneBedroomTemplate } from './data/room-templates';
 import { wallSides } from './types/apartment';
 import type { ApartmentPlan, FloorMaterial, OpeningType, RoomDraft } from './types/apartment';
 
 const defaultRoom: RoomDraft = { label: 'Living room', width: 14, depth: 18, x: 0, z: 0, material: 'wood' };
-const template: RoomDraft[] = [
-  { label: 'Entry', width: 7, depth: 6, x: 0, z: 0, material: 'wood', openings: [{ side: 'South', type: 'door', offset: 2, width: 3 }] },
-  { label: 'Kitchen', width: 9, depth: 6, x: 7, z: 0, material: 'tile' },
-  { label: 'Living room', width: 16, depth: 17, x: 0, z: 6, material: 'wood', openings: [{ side: 'North', type: 'window', offset: 3, width: 9 }] },
-  { label: 'Bathroom', width: 8, depth: 7, x: 16, z: 6, material: 'tile' },
-  { label: 'Bedroom', width: 13, depth: 13, x: 16, z: 13, material: 'wood', openings: [{ side: 'North', type: 'window', offset: 3, width: 7 }] },
-];
 const example = JSON.stringify({ name: 'Example apartment', rooms: [{ name: 'Living room', width: 12, depth: 16, x: 0, z: 0, floor: 'wood' }] }, null, 2);
 
 function legacyDrafts(plan?: ApartmentPlan) {
@@ -93,7 +87,7 @@ export function ApartmentDialog({ active, editing, onClose, onSave }: {
           <label>Apartment name<input autoFocus required value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Our next place" /></label>
           <label>Area (sq ft)<input type="number" min="1" placeholder="Auto" value={sqft || ''} onChange={e => setSqft(Number(e.target.value))} /></label>
         </div>
-        {!editing && <button type="button" className="secondary" onClick={() => { setRooms(template); setError(''); }}>Use 1BR L-shape template</button>}
+        {!editing && <button type="button" className="secondary" onClick={() => { setRooms(oneBedroomTemplate); setError(''); }}>Use 1BR L-shape template</button>}
         <p className="muted">X and Z locate each room’s lower-left corner. Rooms that share at least 4 ft of wall get a doorway unless you place an opening there yourself.</p>
         {rooms.map((room, i) => <div className="room-fields" key={i}>
           <label className="room-name">Room {i + 1}<input required value={room.label} onChange={e => changeRoom(i, { label: e.target.value })} /></label>
