@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { apartmentMesh, disposeMeshes, planBounds } from './architecture';
 import { furnitureById } from './data/furniture';
 import { furnitureMesh } from './models';
-import { pointInRoom, snapCoordinate } from './layout';
+import { pointInRoom, roomForPreset, snapCoordinate } from './layout';
 import type { ApartmentPlan, Placement, Point } from './types/apartment';
 
 export type CameraPreset = 'iso' | 'plan' | 'living' | 'bedroom';
@@ -16,6 +16,7 @@ interface Props {
   cutaway: boolean;
   labels: boolean;
   snap: boolean;
+  warnings: ReadonlyMap<string, string[]>;
   onSelect: (id: string | null) => void;
   onMove: (id: string, point: Point) => void;
   onFocusReady: (focus: ((id: string) => void) | null) => void;
@@ -79,7 +80,9 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, apart
   marker.renderOrder = 10;
   marker.position.y = .065;
   scene.add(marker);
-  let lastSelection: string | null = null;
+  const warningMaterial = new T.MeshBasicMaterial({ color: '#b22225', side: T.DoubleSide, depthTest: false, depthWrite: false });
+  const warningRings = new Map<string, T.Mesh>();
+  let lastSelection = '';
   let view: CameraPreset = current().camera.preset;
   let camera: T.PerspectiveCamera | T.OrthographicCamera = perspective;
   let width = 1, height = 1, viewSpan = 1;
@@ -155,8 +158,9 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, apart
       const projectedHeight = (dims.width * .63 + dims.depth * .76) * .69 + 4;
       frame(center, Math.max(projectedHeight * 1.23, projectedWidth * 1.15 / aspect()), new T.Vector3(8, 13, 11), false, immediate);
     } else {
-      const room = apartment.rooms.find(room => next === 'living' ? /living/i.test(room.label) : /bedroom/i.test(room.label));
-      const points = room?.vertices ?? apartment.rooms[0].vertices;
+      const room = roomForPreset(apartment, next);
+      if (!room) { setView('iso', immediate); return; }
+      const points = room.vertices;
       const [xs, zs] = [points.map(p => p[0]), points.map(p => p[1])];
       const focus = fromPoint([(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...zs) + Math.max(...zs)) / 2], .4);
       const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs));
@@ -191,6 +195,12 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, apart
         changed = true;
       }
       const angle = T.MathUtils.degToRad(p.rotation);
+      const [w, d, h] = p.dimensions ?? item.dimensions;
+      const scale = [w / item.dimensions[0], h / item.dimensions[2], d / item.dimensions[1]] as const;
+      if (entry.mesh.scale.x !== scale[0] || entry.mesh.scale.y !== scale[1] || entry.mesh.scale.z !== scale[2]) {
+        entry.mesh.scale.set(...scale);
+        changed = true;
+      }
       if (entry.mesh.position.x !== p.x || entry.mesh.position.z !== -p.z || entry.mesh.rotation.y !== angle || entry.mesh.visible === !!p.hidden) {
         entry.mesh.position.set(p.x, 0, -p.z);
         entry.mesh.rotation.y = angle;
@@ -204,11 +214,42 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, apart
       objects.delete(id);
       changed = true;
     }
+    for (const [id, ring] of warningRings) if (!props.warnings.has(id)) {
+      scene.remove(ring);
+      ring.geometry.dispose();
+      warningRings.delete(id);
+    }
+    for (const p of props.placements) if (props.warnings.has(p.id)) {
+      const [w, d] = (p.dimensions ?? furnitureById.get(p.catalogId)!.dimensions).map(n => n / 24 + .09);
+      let ring = warningRings.get(p.id);
+      const shapeKey = `${w}:${d}`;
+      if (ring?.userData.shape !== shapeKey) {
+        if (ring) { scene.remove(ring); ring.geometry.dispose(); }
+        const rectangle = (path: T.Path, x: number, y: number) => {
+          path.moveTo(-x, -y); path.lineTo(x, -y); path.lineTo(x, y); path.lineTo(-x, y); path.closePath();
+        };
+        const shape = new T.Shape(), hole = new T.Path();
+        rectangle(shape, w + .085, d + .085);
+        rectangle(hole, w, d);
+        shape.holes.push(hole);
+        const geometry = new T.ShapeGeometry(shape);
+        geometry.rotateX(-Math.PI / 2);
+        ring = new T.Mesh(geometry, warningMaterial);
+        ring.userData.shape = shapeKey;
+        ring.renderOrder = 11;
+        scene.add(ring);
+        warningRings.set(p.id, ring);
+      }
+      ring.position.set(p.x, .08, -p.z);
+      ring.rotation.y = T.MathUtils.degToRad(p.rotation);
+    }
     const selected = props.selected ? objects.get(props.selected) : undefined;
-    marker.visible = !!selected?.mesh.visible;
+    marker.visible = !!selected?.mesh.visible && !props.warnings.has(props.selected ?? '');
     if (marker.visible && selected) {
-      if (lastSelection !== props.selected) {
-        const [w, d] = furnitureById.get(selected.catalogId)!.dimensions.map(n => n / 24 + .13);
+      const placement = props.placements.find(p => p.id === props.selected);
+      const [w, d] = (placement?.dimensions ?? furnitureById.get(selected.catalogId)!.dimensions).map(n => n / 24 + .13);
+      const shape = `${props.selected}:${w}:${d}`;
+      if (lastSelection !== shape) {
         marker.geometry.dispose();
         marker.geometry = new T.BufferGeometry().setFromPoints([
           new T.Vector3(-w, 0, -d), new T.Vector3(w, 0, -d), new T.Vector3(w, 0, d), new T.Vector3(-w, 0, d),
@@ -217,8 +258,8 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, apart
       marker.position.x = selected.mesh.position.x;
       marker.position.z = selected.mesh.position.z;
       marker.rotation.y = selected.mesh.rotation.y;
-      lastSelection = props.selected;
-    } else lastSelection = null;
+      lastSelection = shape;
+    } else lastSelection = '';
     if (changed) renderer.shadowMap.needsUpdate = true;
   }
 
@@ -226,7 +267,8 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, apart
   const floor = new T.Plane(new T.Vector3(0, 1, 0), 0);
   const coords = new T.Vector2();
   const hit = new T.Vector3();
-  let drag: { pointer: number; id: string; x: number; z: number } | undefined;
+  const activePointers = new Set<number>();
+  let drag: { pointer: number; id: string; x: number; z: number; origin: Point } | undefined;
   let emptyStart: [number, number] | null = null;
 
   function aim(event: PointerEvent) {
@@ -237,6 +279,15 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, apart
   }
 
   function pointerDown(event: PointerEvent) {
+    activePointers.add(event.pointerId);
+    if (activePointers.size >= 2) {
+      if (drag) current().onMove(drag.id, drag.origin);
+      drag = undefined;
+      emptyStart = null;
+      controls.enabled = !animation;
+      canvas.style.cursor = '';
+      return;
+    }
     if (event.button !== 0 || !event.isPrimary || animation) return;
     aim(event);
     const meshes = [...objects.values()].map(entry => entry.mesh).filter(mesh => mesh.visible);
@@ -247,16 +298,20 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, apart
       return;
     }
     current().onSelect(piece.userData.placementId);
-    drag = { pointer: event.pointerId, id: piece.userData.placementId, x: piece.position.x - hit.x, z: -piece.position.z + hit.z };
-    controls.enabled = false;
-    canvas.setPointerCapture(event.pointerId);
+    const origin: Point = [piece.position.x, -piece.position.z];
+    drag = { pointer: event.pointerId, id: piece.userData.placementId, x: origin[0] - hit.x, z: origin[1] + hit.z, origin };
     canvas.style.cursor = 'grabbing';
-    event.preventDefault();
-    event.stopImmediatePropagation();
+    if (event.pointerType !== 'touch') {
+      controls.enabled = false;
+      canvas.setPointerCapture(event.pointerId);
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
   }
 
   function pointerMove(event: PointerEvent) {
     if (event.pointerId !== drag?.pointer) return;
+    event.stopImmediatePropagation();
     aim(event);
     if (!ray.ray.intersectPlane(floor, hit)) return;
     const snap = current().snap;
@@ -265,19 +320,22 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, apart
   }
 
   function pointerEnd(event: PointerEvent) {
+    activePointers.delete(event.pointerId);
     if (event.pointerId === drag?.pointer) {
-      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
       drag = undefined;
       controls.enabled = !animation;
       canvas.style.cursor = '';
-      event.stopImmediatePropagation();
+      if (event.pointerType !== 'touch') {
+        if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+        event.stopImmediatePropagation();
+      }
     } else if (emptyStart && event.type === 'pointerup' && Math.hypot(event.clientX - emptyStart[0], event.clientY - emptyStart[1]) < 4) {
       current().onSelect(null);
     }
     emptyStart = null;
   }
   canvas.addEventListener('pointerdown', pointerDown, true);
-  canvas.addEventListener('pointermove', pointerMove);
+  canvas.addEventListener('pointermove', pointerMove, true);
   canvas.addEventListener('pointerup', pointerEnd, true);
   canvas.addEventListener('pointercancel', pointerEnd, true);
   canvas.addEventListener('lostpointercapture', pointerEnd);
@@ -339,6 +397,8 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, apart
       architecture.dispose();
       base.geometry.dispose(); base.material.dispose();
       marker.geometry.dispose(); marker.material.dispose();
+      for (const ring of warningRings.values()) ring.geometry.dispose();
+      warningMaterial.dispose();
       sun.shadow.dispose();
       renderer.dispose();
       canvas.remove();
@@ -371,7 +431,7 @@ export function PlanScene(props: Props) {
     }
   }, [props.apartment]);
 
-  useEffect(() => { stage.current?.syncPlacements(); }, [props.placements, props.selected]);
+  useEffect(() => { stage.current?.syncPlacements(); }, [props.placements, props.selected, props.warnings]);
   useEffect(() => { if (props.camera.revision) stage.current?.setView(props.camera.preset); }, [props.camera]);
   useEffect(() => { stage.current?.updateVisibility(); }, [props.cutaway]);
 

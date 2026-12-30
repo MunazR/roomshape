@@ -1,20 +1,61 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildApartment, parseApartment, pointInRoom, readStored, rotateAngle, snapCoordinate, validPlacements } from '../src/layout.ts';
+import { buildApartment, fileSlug, parseApartment, pointInRoom, readStored, roomForPreset, rotateAngle, snapCoordinate, validPlacements } from '../src/layout.ts';
 import { avalonDogpatch } from '../src/data/apartments/avalon-dogpatch.ts';
 import { furnitureById } from '../src/data/furniture.ts';
+import { addFurnitureSet, restoreLayout } from '../src/comparison.ts';
+import { fitWarnings, wallBoxes } from '../src/collision.ts';
+import type { Point } from '../src/types/apartment.ts';
 
 test('Avalon plan round-trips and includes all requested pieces', () => {
   assert.deepEqual(parseApartment(JSON.stringify(avalonDogpatch)), avalonDogpatch);
   assert.equal(avalonDogpatch.sqft, 784);
   const visible = avalonDogpatch.defaultFurniture.filter(p => !p.hidden);
-  assert.equal(visible.length, 12);
+  assert.equal(visible.length, 13);
   for (const piece of visible) assert.ok(avalonDogpatch.rooms.some(room => pointInRoom([piece.x, piece.z], room.vertices)), piece.id);
   const [tv, sofa] = ['tv', 'loveseat'].map(id => visible.find(p => p.catalogId === id)!);
   assert.ok(tv.x > sofa.x);
   assert.equal(tv.z, sofa.z);
   assert.equal(rotateAngle(tv.rotation - sofa.rotation), 180);
   assert.deepEqual(furnitureById.get(tv.catalogId)?.dimensions, [49, 24, 60]);
+});
+
+test('Avalon interior area, bedroom envelope, and access match the reference', () => {
+  const area = (v: Point[]) => Math.abs(v.reduce((sum, [x, z], i) => {
+    const [a, b] = v[(i + 1) % v.length];
+    return sum + x * b - z * a;
+  }, 0)) / 2;
+  const interior = avalonDogpatch.rooms.filter(r => r.id !== 'balcony').reduce((sum, r) => sum + area(r.vertices), 0);
+  assert.ok(interior >= 760 && interior <= 805, `Interior is ${interior.toFixed(1)} sq ft`);
+  const bedroom = roomForPreset(avalonDogpatch, 'bedroom')!;
+  assert.equal(bedroom.id, 'bedroom');
+  assert.equal(bedroom.vertices.length, 4);
+  assert.ok(Math.abs(area(bedroom.vertices) - 11.5 * 10.67) < .01);
+  const hall = avalonDogpatch.rooms.find(r => r.id === 'hall')!;
+  const [lower, upper] = [hall.vertices[0], hall.vertices[2]];
+  const doors = avalonDogpatch.walls.filter(w => w.openings?.some(o => o.type === 'door'));
+  assert.ok(doors.some(w => w.start[1] === upper[1] && w.end[1] === upper[1]));
+  assert.ok(doors.some(w => w.start[0] === upper[0] && w.end[0] === upper[0] &&
+    w.openings!.every(o => w.start[1] + o.offset > lower[1])));
+  assert.equal(avalonDogpatch.walls.flatMap(w => w.openings ?? []).filter(o => o.type === 'window').length, 3);
+  assert.deepEqual([...fitWarnings(avalonDogpatch.defaultFurniture, wallBoxes(avalonDogpatch))], []);
+});
+
+test('fit warnings measure rotated dimensions against furniture and wall solids, not doorways', () => {
+  const base = { id: 'chair', catalogId: 'chair', x: 0, z: 0, rotation: 0 };
+  assert.deepEqual([...fitWarnings([], [])], []);
+  assert.deepEqual([...fitWarnings([base, { ...base, id: 'b', x: 1.98 }], [])], []);
+  assert.deepEqual(fitWarnings([base, { ...base, id: 'b', x: 2.06, rotation: 45 }], []).get('chair'), ['Overlaps Computer chair']);
+  assert.equal(fitWarnings([base, { ...base, id: 'b', hidden: true }], []).size, 0);
+  const plan = {
+    ...avalonDogpatch,
+    walls: [{ start: [-5, 0] as Point, end: [5, 0] as Point, thickness: .27, height: 9,
+      openings: [{ type: 'door' as const, offset: 3.5, width: 3, bottom: 0, height: 7 }] }],
+  };
+  const walls = wallBoxes(plan);
+  assert.equal(fitWarnings([base], walls).size, 0);
+  assert.deepEqual(fitWarnings([{ ...base, x: 2.5 }], walls).get('chair'), ['Crosses wall']);
+  assert.deepEqual(fitWarnings([{ ...base, dimensions: [48, 24, 38] }], walls).get('chair'), ['Crosses wall']);
 });
 
 test('Avalon furniture footprints do not overlap', () => {
@@ -48,10 +89,10 @@ test('builder places adjoining rooms, creates a shared doorway, and starts empty
 test('import rejects malformed, empty, or incompatible plans', () => {
   const invalid = (patch: object) => JSON.stringify({ ...avalonDogpatch, ...patch });
   assert.throws(() => parseApartment('{'), /valid JSON/);
-  assert.throws(() => parseApartment(invalid({ rooms: [] })), /at least one room/);
+  assert.throws(() => parseApartment(invalid({ rooms: [] })), /Invalid field: "rooms"/);
   assert.throws(() => parseApartment(invalid({ walls: [{ ...avalonDogpatch.walls[0], openings: [{ type: 'door', offset: 9, width: 30, bottom: 0, height: 7 }] }] })), /wall dimensions/);
   assert.throws(() => parseApartment(invalid({ defaultFurniture: [{ id: 'x', catalogId: 'unknown', x: 0, z: 0, rotation: 0 }] })), /furniture IDs/);
-  assert.throws(() => parseApartment(invalid({ listingUrl: 'javascript:void(0)' })), /apartment details/);
+  assert.throws(() => parseApartment(invalid({ listingUrl: 'javascript:void(0)' })), /Invalid field: "listingUrl"/);
 });
 
 test('layout helpers round, rotate, and tolerate unavailable or empty storage', () => {
@@ -66,4 +107,51 @@ test('layout helpers round, rotate, and tolerate unavailable or empty storage', 
   assert.deepEqual(readStored({ getItem: () => null }, 'x', parse, ['default']), ['default']);
   assert.deepEqual(readStored({ getItem: () => '{' }, 'x', parse, ['default']), ['default']);
   assert.deepEqual(readStored({ getItem: () => { throw Error('unavailable'); } }, 'x', parse, ['default']), ['default']);
+});
+
+test('simplified room JSON accepts an L-shape, creates shared doors, and identifies bad fields', () => {
+  const plan = parseApartment(JSON.stringify({ name: 'Corner Flat', rooms: [
+    { name: 'Living room', width: 16, depth: 18, x: 0, z: 0, floor: 'wood' },
+    { name: 'Bedroom', width: 12, depth: 13, x: 16, z: 5, floor: 'wood' },
+    { name: 'Entry', width: 8, depth: 6, x: 0, z: -6, floor: 'tile' },
+  ] }));
+  assert.equal(fileSlug(plan.name), 'corner-flat');
+  assert.equal(plan.sqft, 492);
+  assert.equal(plan.walls.filter(w => w.openings?.some(o => o.type === 'door')).length, 2);
+  assert.equal(roomForPreset(plan, 'bedroom')?.id, 'room-2');
+  assert.equal(roomForPreset({ ...plan, rooms: plan.rooms.slice(0, 1) }, 'bedroom'), undefined);
+  assert.throws(() => parseApartment('{"name":"Test"}'), /Missing required field: "rooms"/);
+  assert.throws(() => parseApartment('{"name":"Test","rooms":[{"name":"Bedroom"}]}'), /Missing required field: "width" in Room 1/);
+  assert.throws(() => buildApartment(plan.name, 0, [...plan.roomDrafts!, { ...plan.roomDrafts![0], label: 'Duplicate' }], plan.id), /overlaps/);
+});
+
+test('editable wall openings round-trip and invalid positions are reported', () => {
+  const room = { label: 'Living room', width: 12, depth: 15, material: 'wood' as const, openings: [
+    { side: 'South' as const, type: 'door' as const, offset: 1, width: 3 },
+    { side: 'North' as const, type: 'window' as const, offset: 4, width: 5 },
+  ] };
+  const plan = buildApartment('Flat', 0, [room], 'flat');
+  assert.deepEqual(parseApartment(JSON.stringify(plan)), plan);
+  assert.equal(plan.walls.flatMap(w => w.openings ?? []).length, 2);
+  assert.throws(() => buildApartment('Flat', 0, [{ ...room, width: 4 }], 'flat'), /extends beyond/);
+});
+
+test('furniture-set tools size, migrate, and populate all individual pieces without duplicates', () => {
+  assert.deepEqual(furnitureById.get('chair')!.dimensions, [24, 24, 38]);
+  assert.deepEqual(furnitureById.get('bed')!.dimensions, [62, 82, 24]);
+  assert.deepEqual(furnitureById.get('shoe-rack')!.dimensions, [31, 12.6, 20]);
+  assert.deepEqual(furnitureById.get('tall-dresser')!.dimensions, [27.5, 15.75, 44.1]);
+  const custom = buildApartment('Flat', 0, [{ label: 'Living room', width: 26, depth: 22, material: 'wood' }], 'flat');
+  const desk = { id: 'desk', catalogId: 'desk', x: 5.65, z: 24.35, rotation: 0, dimensions: [61, 28, 30] as [number, number, number] };
+  const migrated = restoreLayout(avalonDogpatch, JSON.stringify([desk]));
+  assert.equal(migrated.find(p => p.id === 'desk')!.z, 36.8);
+  assert.equal(migrated.find(p => p.id === 'chair')!.z, 34.5);
+  const result = addFurnitureSet(custom, [], [desk]);
+  assert.equal(result.added, 13);
+  assert.equal(result.needsFit, 0);
+  assert.deepEqual(result.pieces.find(p => p.id === 'desk')?.dimensions, [61, 28, 30]);
+  assert.equal(addFurnitureSet(custom, result.pieces).added, 0);
+  assert.deepEqual(restoreLayout(custom, JSON.stringify({ version: 2, pieces: result.pieces })), JSON.parse(JSON.stringify(result.pieces)));
+  assert.ok(!validPlacements([{ ...desk, dimensions: [61, 0, 30] }]));
+  assert.deepEqual(restoreLayout(custom, '[]'), []);
 });

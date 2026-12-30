@@ -67,18 +67,22 @@ export function furnitureMesh(item: FurnitureItem) {
       }
       box(g, 1.39, .05, .46, -.18, h + .025, .35, '#d0d4ce', .04);
       box(g, .25, .08, .4, .83, h + .043, .37, metal, .035);
-      const chair = new T.Group();
-      chair.position.z = 1.43;
-      g.add(chair);
-      cylinder(chair, .085, .11, 1.35, 0, .81, 0, metal);
-      box(chair, 1.51, .22, 1.46, 0, 1.51, 0, '#4e5550', .11);
-      box(chair, 1.51, 1.34, .18, 0, 2.2, .63, '#4d5550', .08).rotation.x = .075;
+      break;
+    }
+    case 'chair': {
+      cylinder(g, .085, .11, 1.35, 0, .81, 0, metal);
+      box(g, 1.61, .22, 1.58, 0, 1.51, 0, '#4e5550', .11);
+      box(g, 1.61, h - 1.58, .18, 0, (h + 1.58) / 2, .72, '#4d5550', .08);
+      for (const x of [-.9, .9]) {
+        box(g, .075, .41, .075, x, 1.79, .15, metal);
+        box(g, .16, .075, .76, x, 2.015, .1, metal, .025);
+      }
       for (let i = 0; i < 5; i++) {
         const arm = new T.Group();
-        chair.add(arm);
+        g.add(arm);
         arm.rotation.y = i * Math.PI * .4;
-        box(arm, .11, .09, .74, 0, .22, .42, metal);
-        cylinder(arm, .086, .086, .09, 0, .105, .73, metal).rotation.z = Math.PI / 2;
+        box(arm, .11, .09, .87, 0, .22, .43, metal);
+        cylinder(arm, .10, .10, .09, 0, .105, .90, metal).rotation.z = Math.PI / 2;
       }
       break;
     }
@@ -108,15 +112,13 @@ export function furnitureMesh(item: FurnitureItem) {
       break;
     case 'bed':
       legs(g, w, d, .52, metal);
-      box(g, w, .16, d, 0, .51, 0, metal, .03);
-      box(g, w - .06, .36, d - .08, 0, .75, 0, '#888b86', .08);
-      box(g, w - .08, .52, d - .098, 0, 1.16, 0, white, .15);
-      box(g, w - .04, .25, d * .70, 0, 1.44, d * .133, '#a0a895', .10);
-      box(g, w - .04, .12, .54, 0, 1.54, -d * .19, linen, .055);
-      box(g, w - .05, .36, .12, 0, 1.31, d / 2 - .045, '#a0a895', .055);
-      for (const x of [-w * .245, w * .245]) box(g, w * .43, .26, 1.29, x, 1.55, -d * .34, '#f5f4e9', .14);
-      for (const x of [-w / 2 + .06, w / 2 - .06]) box(g, .12, h, .12, x, h / 2, -d / 2 + .065, metal, .03);
-      for (let i = 0; i < 4; i++) box(g, w - .1, .11, .09, 0, h - .055 - i * .38, -d / 2 + .065, metal, .02);
+      box(g, w, .15, d, 0, 7 / 12 - .075, 0, metal, .03);
+      box(g, 5, .57, 80 / 12, 0, .86, 0, '#888b86', .08);
+      box(g, 5, .85, 80 / 12, 0, h - .425, 0, white, .15);
+      box(g, 5.02, .18, d * .70, 0, h - .025, d * .133, '#a0a895', .08);
+      box(g, 5.02, .11, .54, 0, h + .055, -d * .19, linen, .045);
+      box(g, 5.04, .36, .12, 0, h - .15, d / 2 - .105, '#a0a895', .055);
+      for (const x of [-1.2, 1.2]) box(g, 2.07, .23, 1.29, x, h + .10, -d * .34, '#f5f4e9', .11);
       break;
     case 'nightstand':
     case 'dresser':

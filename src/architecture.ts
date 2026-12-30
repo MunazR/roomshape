@@ -80,17 +80,37 @@ function wallSections(wall: Wall) {
 function wallOpening(parent: T.Group, opening: Opening, thickness: number, limit: number, glass: T.Material) {
   const { bottom, height, offset, width, type } = opening;
   const center = offset + width / 2;
-  if (type !== 'window' && type !== 'balcony-door') {
-    if (limit > 1) {
-      const hinge = new T.Group();
-      hinge.position.x = offset;
-      hinge.rotation.y = Math.PI / 2.85;
-      parent.add(hinge);
-      const size = Math.min(limit, height) - .045;
-      box(hinge, width - .10, size, .085, width / 2, size / 2 + .025, 0, '#d0c4b2');
-      if (size > 2.85) box(hinge, .14, .092, .18, width - .32, 2.77, 0, '#858577', .02);
+  if (type !== 'window') {
+    const sign = opening.hinge === 'end' ? -1 : 1;
+    const side = opening.swing === 'right' ? 1 : -1;
+    const hinge = new T.Group();
+    hinge.position.x = offset + (sign === -1 ? width : 0);
+    parent.add(hinge);
+    if (limit <= 1) {
+      box(parent, width, .025, thickness, center, .0125, 0, '#c2ae93');
+      box(hinge, .075, .045, width, 0, .04, side * width / 2, '#52655a');
+      const arc = Array.from({ length: 25 }, (_, i) => {
+        const angle = i / 24 * Math.PI / 2;
+        return new T.Vector3(sign * width * Math.cos(angle), .055, side * width * Math.sin(angle));
+      });
+      const ink = new T.LineBasicMaterial({ color: '#657369' });
+      hinge.add(new T.Line(new T.BufferGeometry().setFromPoints(arc), ink));
     } else {
-      box(parent, width, .025, thickness, center, .0125, 0, '#9e8e79');
+      const leaf = new T.Group();
+      leaf.rotation.y = -side * sign * Math.PI / 2;
+      hinge.add(leaf);
+      const size = Math.min(limit, height) - .045;
+      const mid = sign * width / 2;
+      if (type === 'balcony-door') {
+        const frame = '#82958c';
+        box(leaf, width, .072, .09, mid, .055, 0, frame);
+        box(leaf, width, .072, .09, mid, size - .035, 0, frame);
+        for (const x of [sign * .035, sign * (width - .035)]) box(leaf, .071, size, .09, x, size / 2, 0, frame);
+        box(leaf, width - .14, size - .14, .035, mid, size / 2, 0, glass).castShadow = false;
+      } else {
+        box(leaf, width - .035, size, .085, mid, size / 2 + .025, 0, '#d0c4b2');
+        if (size > 2.85) box(leaf, .14, .092, .18, sign * (width - .32), 2.77, 0, '#858577', .02);
+      }
     }
     return;
   }
@@ -103,7 +123,8 @@ function wallOpening(parent: T.Group, opening: Opening, thickness: number, limit
   const h = top - bottom;
   box(parent, width, .074, thickness * 1.12, center, bottom + .035, 0, finish);
   box(parent, width, .074, thickness, center, top - .037, 0, finish);
-  for (const x of [offset + .036, center, offset + width - .036]) {
+  const panes = opening.panes ?? 2;
+  for (const x of Array.from({ length: panes + 1 }, (_, i) => offset + .036 + (width - .072) * i / panes)) {
     box(parent, .072, h, thickness * .82, x, bottom + h / 2, 0, finish);
   }
   if (h > .16) {
@@ -172,5 +193,8 @@ export function apartmentMesh(plan: ApartmentPlan) {
 }
 
 export function disposeMeshes(group: T.Object3D) {
-  group.traverse(object => { if (object instanceof T.Mesh) object.geometry.dispose(); });
+  group.traverse(object => {
+    if (object instanceof T.Mesh || object instanceof T.Line) object.geometry.dispose();
+    if (object instanceof T.Line) object.material.dispose();
+  });
 }

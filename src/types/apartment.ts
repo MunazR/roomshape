@@ -1,7 +1,19 @@
 export type Point = [x: number, z: number];
 export type FloorMaterial = 'wood' | 'tile' | 'concrete';
 export type OpeningType = 'window' | 'door' | 'balcony-door';
+export type FurnitureDimensions = [width: number, depth: number, height: number];
 export type FixtureType = 'counter' | 'island' | 'stove' | 'sink' | 'dishwasher' | 'fridge' | 'washer-dryer' | 'bathtub' | 'toilet' | 'vanity' | 'railing';
+export const wallSides = ['South', 'North', 'West', 'East'] as const;
+
+export interface RoomDraft {
+  label: string;
+  width: number;
+  depth: number;
+  material: FloorMaterial;
+  x?: number;
+  z?: number;
+  openings?: { side: typeof wallSides[number]; type: OpeningType; offset: number; width: number }[];
+}
 
 export interface Room {
   id: string;
@@ -17,6 +29,9 @@ export interface Opening {
   width: number;
   bottom: number;
   height: number;
+  hinge?: 'start' | 'end';
+  swing?: 'left' | 'right';
+  panes?: number;
 }
 export interface Wall {
   start: Point;
@@ -39,6 +54,7 @@ export interface Placement {
   z: number;
   rotation: number;
   hidden?: boolean;
+  dimensions?: FurnitureDimensions;
 }
 export interface ApartmentPlan {
   id: string;
@@ -56,4 +72,5 @@ export interface ApartmentPlan {
   walls: Wall[];
   fixtures: Fixture[];
   defaultFurniture: Placement[];
+  roomDrafts?: RoomDraft[];
 }

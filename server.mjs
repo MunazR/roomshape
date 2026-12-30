@@ -4,7 +4,7 @@ import { stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = fileURLToPath(new URL('./dist', import.meta.url));
+const root = process.env.ROOMSHAPE_DIST ? resolve(process.env.ROOMSHAPE_DIST) : fileURLToPath(new URL('./dist', import.meta.url));
 const types = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
