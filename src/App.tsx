@@ -80,9 +80,10 @@ export function App() {
   const [library, setLibrary] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [feedback, setFeedback] = useState('');
-  const [confirmingReset, setConfirmingReset] = useState(false);
+  const [confirmingReset, setConfirmingReset] = useState<'header' | 'sidebar' | null>(null);
   const [undoReset, setUndoReset] = useState<ResetSnapshot | null>(null);
   const resetConfirmation = useRef<HTMLDivElement>(null);
+  const headerReset = useRef<HTMLButtonElement>(null);
   const [touch, setTouch] = useState(() => window.matchMedia('(pointer: coarse)').matches);
   const focus = useRef<((id: string) => void) | null>(null);
   const mode = camera.preset === 'plan' ? '2D Plan' : '3D Orbit';
@@ -110,7 +111,7 @@ export function App() {
     setApartmentId(plan.id);
     setSelectedId(null);
     setLibrary(false);
-    setConfirmingReset(false);
+    setConfirmingReset(null);
     setUndoReset(null);
     setView(camera.preset === 'plan' ? 'plan' : 'iso');
     setLayouts(prev => prev[plan.id] ? prev : { ...prev, [plan.id]: loadLayout(plan) });
@@ -151,8 +152,12 @@ export function App() {
       setFeedback('Layout saved to this browser');
     } catch { setFeedback('Could not save. Browser storage may be full or disabled.'); }
   }
+  function closeReset() {
+    if (confirmingReset === 'header') headerReset.current?.focus();
+    setConfirmingReset(null);
+  }
   function resetLayout() {
-    setConfirmingReset(false);
+    closeReset();
     let snapshot: ResetSnapshot = { apartmentId: apartment.id, pieces: placements };
     try {
       snapshot = resetSavedLayout(localStorage, layoutKey(apartment.id), snapshot);
@@ -193,7 +198,7 @@ export function App() {
   }
 
   useLayoutEffect(() => {
-    if (confirmingReset) resetConfirmation.current?.scrollIntoView({ block: 'nearest' });
+    if (confirmingReset === 'sidebar') resetConfirmation.current?.scrollIntoView({ block: 'nearest' });
   }, [confirmingReset]);
   useEffect(() => {
     if (!feedback) return;
@@ -207,7 +212,12 @@ export function App() {
   }, [undoReset]);
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !dialog) { if (drawer) setDrawer(false); else setSelectedId(null); return; }
+      if (e.key === 'Escape' && !dialog) {
+        if (confirmingReset) closeReset();
+        else if (drawer) setDrawer(false);
+        else setSelectedId(null);
+        return;
+      }
       if (dialog || !selected || e.ctrlKey || e.metaKey || e.altKey || (e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)))) return;
       if (e.key.toLowerCase() === 'r') { e.preventDefault(); rotate(selected.id, e.shiftKey ? -15 : 15); }
       if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); change(selected.id, { hidden: true }); }
@@ -216,10 +226,24 @@ export function App() {
     return () => window.removeEventListener('keydown', keys);
   });
 
+  const confirmation = confirmingReset && <div className="confirm-reset" id="reset-confirmation" ref={resetConfirmation}>
+    <p>Replace this layout with its defaults?</p>
+    <button onClick={resetLayout} className="secondary">Confirm reset</button>
+    <button onClick={closeReset} className="secondary">Cancel</button>
+  </div>;
+
   return <div className="studio">
     <header className="masthead">
       <div className="brand"><div className="brand-logo"><Box size={21} strokeWidth={1.75} /></div><span>roomshape<span className="brand-dot">.</span></span><i>LAYOUT STUDIO</i></div>
-      <div className="mast-actions"><span className="local"><span /> LOCAL WORKSPACE</span><button className="primary save-header" onClick={save}><ArrowDownToLine size={16} /> <span>Save layout</span></button></div>
+      <div className="mast-actions">
+        <span className="local"><span /> LOCAL WORKSPACE</span>
+        <button className="secondary reset-header" ref={headerReset} aria-label="Reset positions" aria-expanded={confirmingReset === 'header'}
+          aria-controls={confirmingReset === 'header' ? 'reset-confirmation' : undefined} onClick={() => setConfirmingReset(confirmingReset === 'header' ? null : 'header')}>
+          <RotateCcw size={15} /> Reset
+        </button>
+        {confirmingReset === 'header' && confirmation}
+        <button className="primary save-header" aria-label="Save layout" onClick={save}><ArrowDownToLine size={16} /> <span>Save layout</span></button>
+      </div>
     </header>
     <div className="workspace">
       {drawer && <button type="button" className="drawer-backdrop" aria-label="Close layout tools" onClick={() => setDrawer(false)} />}
@@ -281,11 +305,7 @@ export function App() {
           })}
         </section>
         <footer className="sidebar-footer">
-          {confirmingReset ? <div className="confirm-reset" ref={resetConfirmation}>
-            <p>Replace this layout with its defaults?</p>
-            <button onClick={resetLayout} className="secondary">Confirm reset</button>
-            <button onClick={() => setConfirmingReset(false)} className="secondary">Cancel</button>
-          </div> : <button onClick={() => setConfirmingReset(true)} className="reset-layout"><RotateCcw size={15} /> Reset layout</button>}
+          {confirmingReset === 'sidebar' ? confirmation : <button onClick={() => setConfirmingReset('sidebar')} className="reset-layout"><RotateCcw size={15} /> Reset layout</button>}
           <a href="https://app.devin.ai/sessions/7f3197a949464a29abac24c01951fcb2" target="_blank" rel="noreferrer">Request changes <ArrowUpRight size={12} /></a>
         </footer>
       </aside>
@@ -320,7 +340,7 @@ export function App() {
           </div>
           <div className="viewer-footer">{touch ? <span>Drag piece to move <i>·</i> Pinch to zoom</span> : <><span><Mouse size={15} /> <span>Drag furniture to move <i>·</i> Drag empty space to {mode === '2D Plan' ? 'pan' : 'orbit'}</span></span><span className="shortcuts"><kbd>R</kbd> Rotate <i>·</i> <kbd>Shift</kbd><kbd>R</kbd> Rotate back</span></>}</div>
         </div>
-        <div className="workspace-note"><span>Illustrative model · Verify measurements on site.</span><button className="mobile-tools primary" aria-expanded={drawer} onClick={() => setDrawer(true)}><Layers3 size={17} /> Layout tools</button></div>
+        <div className="workspace-note"><span>Illustrative model · Verify measurements on site.</span><button className="mobile-tools primary" aria-label="Layout tools" aria-expanded={drawer} onClick={() => setDrawer(true)}><Layers3 size={17} /> <span>Layout tools</span></button></div>
       </main>
     </div>
     {undoReset ? <div className="toast visible undo-toast" role="status">Default layout restored <button className="secondary" onClick={restoreBeforeReset}>Undo reset</button></div> :

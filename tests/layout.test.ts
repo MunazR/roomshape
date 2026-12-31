@@ -237,7 +237,12 @@ test('editable wall openings round-trip and invalid positions are reported', () 
 test('furniture-set tools size, migrate, and populate all individual pieces without duplicates', () => {
   assert.deepEqual(furnitureById.get('chair')!.dimensions, [24, 24, 38]);
   assert.deepEqual(furnitureById.get('bed')!.dimensions, [62, 82, 24]);
-  assert.deepEqual(furnitureById.get('shoe-rack')!.dimensions, [31, 12.6, 20]);
+  const cabinet = furnitureById.get('shoe-rack')!;
+  assert.equal(cabinet.name, 'IKEA BRUSALI shoe cabinet');
+  assert.equal(cabinet.shortName, 'BRUSALI shoe cabinet');
+  assert.deepEqual(cabinet.dimensions, [24, 11.75, 51.1]);
+  const existingCabinet = { id: 'shoe-rack', catalogId: 'shoe-rack', x: 7.5, z: 3, rotation: 90 };
+  assert.deepEqual(restoreLayout(avalonDogpatch, JSON.stringify({ version: 2, pieces: [existingCabinet] })), [existingCabinet]);
   assert.deepEqual(furnitureById.get('tall-dresser')!.dimensions, [27.5, 15.75, 44.1]);
   const custom = buildApartment('Flat', 0, [{ label: 'Living room', width: 26, depth: 22, material: 'wood' }], 'flat');
   const desk = { id: 'desk', catalogId: 'desk', x: 5.65, z: 24.35, rotation: 0, dimensions: [61, 28, 30] as [number, number, number] };

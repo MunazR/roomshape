@@ -102,10 +102,19 @@ export function furnitureMesh(item: FurnitureItem) {
       }
       break;
     }
-    case 'shoe-rack':
-      for (const x of [-w / 2 + .06, w / 2 - .06]) for (const z of [-d / 2 + .055, d / 2 - .055]) box(g, .1, h, .1, x, h / 2, z, metal);
-      for (let i = 0; i < 3; i++) for (let j = 0; j < 5; j++) box(g, w, .075, .135, 0, .22 + i * .66, (j - 2) * .184, oak, .014);
+    case 'shoe-rack': {
+      const plinth = .22, top = .09;
+      box(g, w - .12, plinth, d - .19, 0, plinth / 2, -.045, '#d8d7ce', .025);
+      box(g, w - .07, h - top - plinth, d - .13, 0, (h - top + plinth) / 2, -.025, '#e8e6de', .033);
+      box(g, w, top, d, 0, h - top / 2, 0, '#f7f6ef', .025);
+      const frontHeight = (h - top - plinth) / 3;
+      for (let i = 0; i < 3; i++) {
+        const y = plinth + frontHeight * (i + .5);
+        box(g, w - .23, frontHeight - .027, .054, 0, y, d / 2 - .06, '#f9f7f0', .017);
+        box(g, .24, .065, .047, 0, y + frontHeight * .31, d / 2 - .024, metal, .017);
+      }
       break;
+    }
     case 'coffee-table':
       legs(g, w, d, h - .15, metal);
       box(g, w, .15, d, 0, h - .075, 0, '#8e6242', .075);
