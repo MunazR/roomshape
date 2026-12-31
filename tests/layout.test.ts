@@ -5,7 +5,8 @@ import { avalonDogpatch } from '../src/data/apartments/avalon-dogpatch.ts';
 import { furnitureById } from '../src/data/furniture.ts';
 import { oneBedroomTemplate } from '../src/data/room-templates.ts';
 import { addFurnitureSet, restoreLayout } from '../src/comparison.ts';
-import { fitWarnings, wallBoxes } from '../src/collision.ts';
+import { fitObstacles, fitWarnings } from '../src/collision.ts';
+import { resetSavedLayout, undoSavedLayoutReset } from '../src/layout-reset.ts';
 import { labelFits, planScale } from '../src/scene-overlay.ts';
 import type { Point } from '../src/types/apartment.ts';
 
@@ -31,6 +32,57 @@ test('Avalon west windows form two pairs and the balcony has a solid half wall',
   assert.ok(avalonDogpatch.walls.some(w => w.height === 3.5 && w.start[1] === w.end[1] && !w.openings?.length));
   assert.ok(avalonDogpatch.fixtures.some(f => f.type === 'linen-cabinet'));
   assert.throws(() => parseApartment(JSON.stringify({ ...avalonDogpatch, fixtures: [{ ...avalonDogpatch.fixtures[0], type: 'invalid' }] })), /supported type/);
+});
+
+test('fixtures warn by name, including the kitchen island and rotated bathroom cabinet', () => {
+  const fixed = fitObstacles(avalonDogpatch);
+  const table = { id: 'coffee-table', catalogId: 'coffee-table', x: 5, z: 8, rotation: 90 };
+  assert.deepEqual(fitWarnings([table], fixed).get(table.id), ['Overlaps Kitchen island']);
+  assert.equal(fitWarnings([{ ...table, hidden: true }], fixed).size, 0);
+  const cabinet = avalonDogpatch.fixtures.find(f => f.type === 'linen-cabinet')!;
+  assert.ok(fitWarnings([{ ...table, x: cabinet.at[0], z: cabinet.at[1] }], fixed).get(table.id)?.includes('Overlaps Linen cabinet'));
+  const rotated = fitObstacles({ ...avalonDogpatch, walls: [], fixtures: [{ type: 'vanity', at: [0, 0], width: 5, depth: 1, rotation: 90 }] });
+  assert.deepEqual(fitWarnings([{ ...table, x: 0, z: 2.4 }], rotated).get(table.id), ['Overlaps Vanity']);
+  assert.equal(fitWarnings([{ ...table, x: 2.4, z: 0 }], rotated).size, 0);
+});
+
+test('a chair can tuck into the front of the desk but not behind or across it', () => {
+  const fixed = fitObstacles(avalonDogpatch);
+  const furniture = avalonDogpatch.defaultFurniture;
+  const chair = furniture.find(p => p.catalogId === 'chair')!;
+  const desk = furniture.find(p => p.catalogId === 'desk')!;
+  const tucked = { ...chair, x: 6, z: 35 };
+  assert.equal(fitWarnings(furniture.map(p => p === chair ? tucked : p), fixed).size, 0);
+  for (const invalid of [{ ...chair, z: desk.z }, { ...chair, z: desk.z + 1.8 }, { ...tucked, x: desk.x + 2 }]) {
+    assert.deepEqual(fitWarnings([desk, invalid], []).get(chair.id), ['Overlaps Desk & monitors']);
+  }
+  assert.deepEqual(fitWarnings([desk, { ...tucked, catalogId: 'coffee-table' }], []).get(chair.id), ['Overlaps Desk & monitors']);
+  assert.equal(fitWarnings([{ ...desk, x: 0, z: 0, rotation: 90 }, { ...chair, x: 1.8, z: 0, rotation: 90 }], []).size, 0);
+});
+
+test('undo reset restores the exact last save separately from unsaved edits', () => {
+  const key = 'layout';
+  const table = avalonDogpatch.defaultFurniture.find(p => p.id === 'coffee-table')!;
+  const raw = JSON.stringify({ version: 2, pieces: [{ ...table, rotation: 0 }] }, null, 2);
+  const entries = new Map([[key, raw]]);
+  const storage = { getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => { entries.set(key, value); },
+    removeItem: (key: string) => { entries.delete(key); } };
+  const edits = { apartmentId: avalonDogpatch.id, pieces: [{ ...table, rotation: 15 }] };
+  const snapshot = resetSavedLayout(storage, key, edits);
+  assert.equal(storage.getItem(key), null);
+  undoSavedLayoutReset(storage, key, snapshot);
+  assert.equal(snapshot.pieces[0].rotation, 15);
+  assert.equal(storage.getItem(key), raw);
+  assert.equal(restoreLayout(avalonDogpatch, storage.getItem(key)!)[0].rotation, 0);
+
+  storage.removeItem(key);
+  undoSavedLayoutReset(storage, key, resetSavedLayout(storage, key, edits));
+  assert.equal(storage.getItem(key), null);
+  assert.throws(() => resetSavedLayout({ ...storage, getItem: () => { throw new Error('Unavailable'); } }, key, edits), /Unavailable/);
+  storage.setItem(key, raw);
+  undoSavedLayoutReset(storage, key, edits);
+  assert.equal(storage.getItem(key), raw);
 });
 
 test('projected labels must fit the canvas and leave a gap from higher-priority pills', () => {
@@ -66,7 +118,7 @@ test('Avalon interior area, bedroom envelope, and access match the reference', (
   assert.ok(doors.some(w => w.start[0] === upper[0] && w.end[0] === upper[0] &&
     w.openings!.every(o => w.start[1] + o.offset > lower[1])));
   assert.equal(avalonDogpatch.walls.flatMap(w => w.openings ?? []).filter(o => o.type === 'window').length, 7);
-  assert.deepEqual([...fitWarnings(avalonDogpatch.defaultFurniture, wallBoxes(avalonDogpatch))], []);
+  assert.deepEqual([...fitWarnings(avalonDogpatch.defaultFurniture, fitObstacles(avalonDogpatch))], []);
 });
 
 test('fit warnings measure rotated dimensions against furniture and wall solids, not doorways', () => {
@@ -77,10 +129,11 @@ test('fit warnings measure rotated dimensions against furniture and wall solids,
   assert.equal(fitWarnings([base, { ...base, id: 'b', hidden: true }], []).size, 0);
   const plan = {
     ...avalonDogpatch,
+    fixtures: [],
     walls: [{ start: [-5, 0] as Point, end: [5, 0] as Point, thickness: .27, height: 9,
       openings: [{ type: 'door' as const, offset: 3.5, width: 3, bottom: 0, height: 7 }] }],
   };
-  const walls = wallBoxes(plan);
+  const walls = fitObstacles(plan);
   assert.equal(fitWarnings([base], walls).size, 0);
   assert.deepEqual(fitWarnings([{ ...base, x: 2.5 }], walls).get('chair'), ['Crosses wall']);
   assert.deepEqual(fitWarnings([{ ...base, dimensions: [48, 24, 38] }], walls).get('chair'), ['Crosses wall']);
@@ -189,7 +242,7 @@ test('the 1BR builder template places all furniture in clear, usable groups', ()
   const { pieces, needsFit } = addFurnitureSet(plan, []);
   assert.equal(pieces.length, 13);
   assert.equal(needsFit, 0);
-  assert.equal(fitWarnings(pieces, wallBoxes(plan)).size, 0);
+  assert.equal(fitWarnings(pieces, fitObstacles(plan)).size, 0);
   const piece = (name: string) => pieces.find(p => p.catalogId === name)!;
   const relative = (item: string, anchor: string) => {
     const a = piece(anchor), b = piece(item), r = a.rotation * Math.PI / 180;

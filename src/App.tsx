@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Armchair, ArrowDownToLine, ArrowUpRight, BedDouble, Box, Check, ChevronDown, Coffee, Copy, DoorOpen, Eye, EyeOff, Grid2X2, House, Layers3, Maximize, Monitor, Mouse, Pencil, Plus, RotateCcw, Ruler, Sofa, Square, Trash2, TriangleAlert, Tv, X } from 'lucide-react';
 import { ApartmentDialog } from './ApartmentDialog';
@@ -8,8 +8,10 @@ import { apartments } from './data/apartments';
 import { catalog, furnitureById } from './data/furniture';
 import type { FurnitureItem } from './data/furniture';
 import { addFurnitureSet, restoreLayout } from './comparison';
-import { fitWarnings, wallBoxes } from './collision';
+import { fitObstacles, fitWarnings } from './collision';
 import { parseApartment, pointInRoom, readStored, roomForPreset, rotateAngle, snapCoordinate } from './layout';
+import { resetSavedLayout, undoSavedLayoutReset } from './layout-reset';
+import type { ResetSnapshot } from './layout-reset';
 import type { ApartmentPlan, FurnitureDimensions, Placement, Point } from './types/apartment';
 
 const customKey = 'roomshape/apartments';
@@ -61,8 +63,8 @@ export function App() {
   const apartment = plans.find(p => p.id === apartmentId) ?? apartments[0];
   const [layouts, setLayouts] = useState<Record<string, Placement[]>>(() => ({ [apartment.id]: loadLayout(apartment) }));
   const placements = layouts[apartment.id] ?? apartment.defaultFurniture;
-  const solidWalls = useMemo(() => wallBoxes(apartment), [apartment]);
-  const warnings = useMemo(() => fitWarnings(placements, solidWalls), [placements, solidWalls]);
+  const obstacles = useMemo(() => fitObstacles(apartment), [apartment]);
+  const warnings = useMemo(() => fitWarnings(placements, obstacles), [placements, obstacles]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = placements.find(p => p.id === selectedId);
   const details = selected ? furnitureById.get(selected.catalogId) : undefined;
@@ -79,7 +81,8 @@ export function App() {
   const [drawer, setDrawer] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [confirmingReset, setConfirmingReset] = useState(false);
-  const [undoReset, setUndoReset] = useState<{ apartmentId: string; pieces: Placement[] } | null>(null);
+  const [undoReset, setUndoReset] = useState<ResetSnapshot | null>(null);
+  const resetConfirmation = useRef<HTMLDivElement>(null);
   const [touch, setTouch] = useState(() => window.matchMedia('(pointer: coarse)').matches);
   const focus = useRef<((id: string) => void) | null>(null);
   const mode = camera.preset === 'plan' ? '2D Plan' : '3D Orbit';
@@ -144,25 +147,27 @@ export function App() {
   function save() {
     try {
       localStorage.setItem(layoutKey(apartment.id), JSON.stringify({ version: 2, pieces: placements }));
+      setUndoReset(null);
       setFeedback('Layout saved to this browser');
     } catch { setFeedback('Could not save. Browser storage may be full or disabled.'); }
   }
   function resetLayout() {
     setConfirmingReset(false);
+    let snapshot: ResetSnapshot = { apartmentId: apartment.id, pieces: placements };
     try {
-      localStorage.removeItem(layoutKey(apartment.id));
+      snapshot = resetSavedLayout(localStorage, layoutKey(apartment.id), snapshot);
       setFeedback('Default layout restored');
     } catch { setFeedback('Layout reset for this session; browser storage is unavailable.'); }
     setSelectedId(null);
     setLayouts(prev => ({ ...prev, [apartment.id]: apartment.defaultFurniture }));
-    setUndoReset({ apartmentId: apartment.id, pieces: placements });
+    setUndoReset(snapshot);
   }
   function restoreBeforeReset() {
     if (undoReset?.apartmentId !== apartment.id) return;
     setLayout(() => undoReset.pieces);
     try {
-      localStorage.setItem(layoutKey(apartment.id), JSON.stringify({ version: 2, pieces: undoReset.pieces }));
-      setFeedback('Previous layout restored and saved');
+      undoSavedLayoutReset(localStorage, layoutKey(apartment.id), undoReset);
+      setFeedback('Previous layout restored');
     } catch { setFeedback('Previous layout restored; browser storage is unavailable.'); }
   }
   function addFurniture(item: FurnitureItem, original?: Placement) {
@@ -187,6 +192,9 @@ export function App() {
     else change(piece.id, { rotation: 0, hidden: false, dimensions: undefined });
   }
 
+  useLayoutEffect(() => {
+    if (confirmingReset) resetConfirmation.current?.scrollIntoView({ block: 'nearest' });
+  }, [confirmingReset]);
   useEffect(() => {
     if (!feedback) return;
     const timer = window.setTimeout(() => setFeedback(''), 3600);
@@ -273,7 +281,7 @@ export function App() {
           })}
         </section>
         <footer className="sidebar-footer">
-          {confirmingReset ? <div className="confirm-reset">
+          {confirmingReset ? <div className="confirm-reset" ref={resetConfirmation}>
             <p>Replace this layout with its defaults?</p>
             <button onClick={resetLayout} className="secondary">Confirm reset</button>
             <button onClick={() => setConfirmingReset(false)} className="secondary">Cancel</button>

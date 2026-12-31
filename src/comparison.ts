@@ -1,6 +1,6 @@
 import { avalonDogpatch } from './data/apartments/avalon-dogpatch.ts';
 import { furnitureById } from './data/furniture.ts';
-import { fitWarnings, wallBoxes } from './collision.ts';
+import { fitObstacles, fitWarnings } from './collision.ts';
 import { pointInRoom, roomForPreset, rotateAngle, validPlacements } from './layout.ts';
 import type { ApartmentPlan, Placement, Point, Room } from './types/apartment.ts';
 
@@ -57,7 +57,7 @@ function fitsRoom(room: Room, piece: Placement) {
   return [-1, 1].every(i => [-1, 1].every(j => pointInRoom([piece.x + i * (w + .15), piece.z + j * (d + .15)], room.vertices)));
 }
 
-function findSpot(room: Room, piece: Placement, others: Placement[], walls: ReturnType<typeof wallBoxes>) {
+function findSpot(room: Room, piece: Placement, others: Placement[], fixed: ReturnType<typeof fitObstacles>) {
   const { minX, maxX, minZ, maxZ } = roomBounds(room);
   const obstacles = others.filter(p => !p.hidden).map(p => ({ p, half: halfSize(p) }));
   for (const rotation of [piece.rotation, piece.rotation + 90]) {
@@ -67,7 +67,7 @@ function findSpot(room: Room, piece: Placement, others: Placement[], walls: Retu
     for (let z = maxZ - d - edge; z >= minZ + d + edge; z -= stepZ) {
       for (let x = minX + w + edge; x <= maxX - w - edge; x += stepX) {
         const candidate = { ...piece, x, z, rotation };
-        if (!fitsRoom(room, candidate) || fitWarnings([candidate], walls).size) continue;
+        if (!fitsRoom(room, candidate) || fitWarnings([candidate], fixed).size) continue;
         if (obstacles.some(({ p, half }) => Math.abs(p.x - x) < w + half[0] + .24 && Math.abs(p.z - z) < d + half[1] + .24)) continue;
         return { x, z, rotation };
       }
@@ -79,7 +79,7 @@ function footprint(piece: Placement) {
   return (piece.dimensions ?? furnitureById.get(piece.catalogId)!.dimensions).slice(0, 2).map(inches => inches / 12);
 }
 
-function placeGroup(room: Room, group: Placement[], existing: Placement[], walls: ReturnType<typeof wallBoxes>, offsets: (sizes: number[][]) => [number, number, number][]) {
+function placeGroup(room: Room, group: Placement[], existing: Placement[], fixed: ReturnType<typeof fitObstacles>, offsets: (sizes: number[][]) => [number, number, number][]) {
   const { minX, maxX, minZ, maxZ } = roomBounds(room);
   const sizes = group.map(footprint);
   const positions = offsets(sizes);
@@ -98,7 +98,7 @@ function placeGroup(room: Room, group: Placement[], existing: Placement[], walls
         return { ...piece, x: wallX + cos * (shift + side) + sin * front, z: wallZ + sin * (shift + side) - cos * front, rotation: rotateAngle(rotation + angle) };
       });
       if (!candidates.every(piece => fitsRoom(room, piece))) continue;
-      const warnings = fitWarnings([...existing, ...candidates], walls);
+      const warnings = fitWarnings([...existing, ...candidates], fixed);
       if (candidates.every(piece => !warnings.has(piece.id))) return candidates;
     }
   }
@@ -112,12 +112,12 @@ export function addFurnitureSet(plan: ApartmentPlan, existing: Placement[], temp
       templates.find(p => p.catalogId === template.catalogId) ?? template;
     return [template.catalogId, { ...template, id: existing.some(p => p.id === template.id) ? globalThis.crypto.randomUUID() : template.id, dimensions: source.dimensions }];
   }));
-  const walls = wallBoxes(plan);
+  const fixed = fitObstacles(plan);
   const living = roomForPreset(plan, 'living'), bedroom = roomForPreset(plan, 'bedroom');
   function group(room: Room | undefined, ids: string[], offsets: Parameters<typeof placeGroup>[4]) {
     const items = ids.map(id => pending.get(id));
     if (!room || !items.every(item => item !== undefined)) return;
-    const placed = placeGroup(room, items, pieces, walls, offsets);
+    const placed = placeGroup(room, items, pieces, fixed, offsets);
     if (!placed) return;
     pieces.push(...placed);
     ids.forEach(id => pending.delete(id));
@@ -144,7 +144,7 @@ export function addFurnitureSet(plan: ApartmentPlan, existing: Placement[], temp
     const rooms = preferred ? [preferred, ...plan.rooms.filter(r => r !== preferred)] : plan.rooms;
     let spot;
     for (const room of rooms) {
-      spot = findSpot(room, piece, pieces, walls);
+      spot = findSpot(room, piece, pieces, fixed);
       if (spot) break;
     }
     if (!spot) {

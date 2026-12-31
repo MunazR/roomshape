@@ -1,5 +1,5 @@
 import { furnitureById } from './data/furniture.ts';
-import type { ApartmentPlan, Placement, Point } from './types/apartment.ts';
+import type { ApartmentPlan, FixtureType, Placement, Point } from './types/apartment.ts';
 
 interface Box2D {
   center: Point;
@@ -8,21 +8,25 @@ interface Box2D {
 }
 
 const dot = ([x, z]: Point, [a, b]: Point) => x * a + z * b;
+const radius = (box: Box2D, axis: Point) => box.half[0] * Math.abs(dot(box.axes[0], axis)) + box.half[1] * Math.abs(dot(box.axes[1], axis));
 
 export function intersects(a: Box2D, b: Box2D, allowance = 0) {
   const delta: Point = [a.center[0] - b.center[0], a.center[1] - b.center[1]];
-  const radius = (box: Box2D, axis: Point) => box.half[0] * Math.abs(dot(box.axes[0], axis)) + box.half[1] * Math.abs(dot(box.axes[1], axis));
   return [...a.axes, ...b.axes].every(axis => radius(a, axis) + radius(b, axis) - Math.abs(dot(delta, axis)) > allowance);
 }
 
 function furnitureBox(piece: Placement): Box2D {
   const [width, depth] = piece.dimensions ?? furnitureById.get(piece.catalogId)!.dimensions;
-  const angle = piece.rotation * Math.PI / 180;
-  const c = Math.cos(angle), s = Math.sin(angle);
-  return { center: [piece.x, piece.z], axes: [[c, s], [-s, c]], half: [width / 24, depth / 24] };
+  return orientedBox([piece.x, piece.z], width / 12, depth / 12, piece.rotation);
 }
 
-export function wallBoxes(plan: ApartmentPlan): Box2D[] {
+function orientedBox(center: Point, width: number, depth: number, rotation: number): Box2D {
+  const angle = rotation * Math.PI / 180;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return { center, axes: [[c, s], [-s, c]], half: [width / 2, depth / 2] };
+}
+
+function wallBoxes(plan: ApartmentPlan): Box2D[] {
   return plan.walls.flatMap(wall => {
     const dx = wall.end[0] - wall.start[0], dz = wall.end[1] - wall.start[1];
     const length = Math.hypot(dx, dz);
@@ -48,7 +52,38 @@ export function wallBoxes(plan: ApartmentPlan): Box2D[] {
   });
 }
 
-export function fitWarnings(placements: Placement[], walls: Box2D[]) {
+const fixtureLabels: Record<FixtureType, string> = {
+  counter: 'Kitchen counter', island: 'Kitchen island', stove: 'Stove', sink: 'Sink', dishwasher: 'Dishwasher',
+  fridge: 'Fridge', 'washer-dryer': 'Washer/dryer', bathtub: 'Bathtub', toilet: 'Toilet', vanity: 'Vanity',
+  'linen-cabinet': 'Linen cabinet', railing: 'Railing',
+};
+
+export function fitObstacles(plan: ApartmentPlan) {
+  return [
+    ...wallBoxes(plan).map(bounds => ({ bounds, warning: 'Crosses wall' })),
+    ...plan.fixtures.map(f => ({
+      bounds: orientedBox(f.at, f.width, f.depth, f.rotation ?? 0),
+      warning: 'Overlaps ' + fixtureLabels[f.type],
+    })),
+  ];
+}
+
+type FurnitureBounds = { piece: Placement; bounds: Box2D };
+
+function chairTuckedUnderDesk(a: FurnitureBounds, b: FurnitureBounds) {
+  const [chair, desk] = a.piece.catalogId === 'chair' ? [a, b] : [b, a];
+  if (chair.piece.catalogId !== 'chair' || desk.piece.catalogId !== 'desk') return false;
+  const [sideAxis, depthAxis] = desk.bounds.axes;
+  const [deskX, deskZ] = desk.bounds.center;
+  const delta: Point = [chair.bounds.center[0] - deskX, chair.bounds.center[1] - deskZ];
+  const [halfWidth, halfDepth] = desk.bounds.half;
+  const frontDistance = -dot(delta, depthAxis);
+  return frontDistance >= halfDepth &&
+    Math.abs(dot(delta, sideAxis)) + radius(chair.bounds, sideAxis) <= halfWidth &&
+    halfDepth - (frontDistance - radius(chair.bounds, depthAxis)) <= 16 / 12;
+}
+
+export function fitWarnings(placements: Placement[], obstacles: ReturnType<typeof fitObstacles>) {
   const warnings = new Map<string, string[]>();
   const items = placements.filter(p => !p.hidden && furnitureById.has(p.catalogId)).map(p => ({ piece: p, bounds: furnitureBox(p) }));
   function add(id: string, warning: string) {
@@ -56,10 +91,12 @@ export function fitWarnings(placements: Placement[], walls: Box2D[]) {
     if (!messages.includes(warning)) warnings.set(id, [...messages, warning]);
   }
   for (const [i, a] of items.entries()) {
-    if (walls.some(wall => intersects(a.bounds, wall, .5 / 12))) add(a.piece.id, 'Crosses wall');
+    for (const { bounds, warning } of obstacles) {
+      if (intersects(a.bounds, bounds, .5 / 12)) add(a.piece.id, warning);
+    }
     for (let j = 0; j < i; j++) {
       const b = items[j];
-      if (intersects(a.bounds, b.bounds, 1 / 12)) {
+      if (intersects(a.bounds, b.bounds, 1 / 12) && !chairTuckedUnderDesk(a, b)) {
         add(a.piece.id, 'Overlaps ' + furnitureById.get(b.piece.catalogId)!.shortName);
         add(b.piece.id, 'Overlaps ' + furnitureById.get(a.piece.catalogId)!.shortName);
       }
