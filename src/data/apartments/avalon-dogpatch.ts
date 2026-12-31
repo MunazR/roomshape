@@ -32,7 +32,7 @@ export const avalonDogpatch: ApartmentPlan = {
   listingUrl: 'https://www.avaloncommunities.com/california/san-francisco-apartments/avalon-dogpatch/apartment/CA117-CA117-00C-379/',
   wallHeight: 9,
   rooms: [
-    { id: 'living', label: 'Living / Dining', dimensionText: '11′8″ × 24′2″', material: 'wood', labelAt: [5.9, 22.3], vertices: [[0, kitchenTop], [left, kitchenTop], [left, 29.55], [balconyInset, 30.65], [balconyInset, balconyTop], [left, balconyTop], bayRight, bayPeak, bayLeft] },
+    { id: 'living', label: 'Living / Dining', dimensionText: '11′8″ × 24′2″', material: 'wood', labelAt: [5.9, 18.6], vertices: [[0, kitchenTop], [left, kitchenTop], [left, 29.55], [balconyInset, 30.65], [balconyInset, balconyTop], [left, balconyTop], bayRight, bayPeak, bayLeft] },
     { id: 'kitchen', label: 'Kitchen', dimensionText: '', material: 'wood', labelAt: [4.7, 11], vertices: rectangle(0, 0, 7.15, kitchenTop) },
     { id: 'entry', label: 'Entry', dimensionText: '', material: 'wood', labelAt: [9.34, 2.65], vertices: [[7.15, 0], [left, 0], [left, 4.25], coatCorner, coatEnd, [left, kitchenTop], [7.15, kitchenTop]] },
     { id: 'coat', label: 'Coat closet', dimensionText: '', material: 'wood', labelAt: [11.05, 6.15], vertices: [coatCorner, [left, 4.25], coatEnd] },
@@ -41,7 +41,7 @@ export const avalonDogpatch: ApartmentPlan = {
     { id: 'hall', label: 'Hallway', dimensionText: '', material: 'wood', labelAt: [13.72, 10.8], vertices: rectangle(left, utilityTop, bathLeft, hallTop) },
     { id: 'bath', label: 'Bathroom', dimensionText: '', material: 'tile', labelAt: [19.12, 7], vertices: rectangle(bathLeft, 0, right, hallTop) },
     { id: 'vestibule', label: 'Bedroom entry', dimensionText: '', material: 'wood', labelAt: [14.45, 17.6], vertices: rectangle(left, hallTop, closetLeft, sleepingBottom) },
-    { id: 'bedroom', label: 'Bedroom', dimensionText: '11′6″ × 10′8″', material: 'wood', labelAt: [15.6, 27.3], vertices: rectangle(left, sleepingBottom, right, sleepingTop) },
+    { id: 'bedroom', label: 'Bedroom', dimensionText: '11′6″ × 10′8″', material: 'wood', labelAt: [(left + right) / 2, 25.2], vertices: rectangle(left, sleepingBottom, right, sleepingTop) },
     { id: 'closet', label: 'Walk-in closet', dimensionText: '', material: 'wood', labelAt: [20.15, 15.6], vertices: rectangle(closetLeft, hallTop, right, sleepingBottom) },
     { id: 'balcony', label: 'Balcony', dimensionText: '', material: 'concrete', labelAt: [18.5, 32], vertices: [[left, sleepingTop], [right, sleepingTop], [right, balconyTop], [balconyInset, balconyTop], [balconyInset, 30.65], [left, 29.55]] },
   ],

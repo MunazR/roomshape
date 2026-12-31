@@ -7,7 +7,7 @@ import { oneBedroomTemplate } from '../src/data/room-templates.ts';
 import { addFurnitureSet, restoreLayout } from '../src/comparison.ts';
 import { fitObstacles, fitWarnings } from '../src/collision.ts';
 import { resetSavedLayout, undoSavedLayoutReset } from '../src/layout-reset.ts';
-import { labelFits, planScale } from '../src/scene-overlay.ts';
+import { labelFits, placeLabel, planScale } from '../src/scene-overlay.ts';
 import type { Point } from '../src/types/apartment.ts';
 
 test('Avalon plan round-trips and includes all requested pieces', () => {
@@ -91,6 +91,23 @@ test('projected labels must fit the canvas and leave a gap from higher-priority 
   assert.equal(labelFits(label, [{ left: 32, top: 5, right: 57, bottom: 25 }], 100, 100), false);
   assert.equal(labelFits({ ...label, left: -3 }, [], 100, 100), false);
   assert.equal(labelFits(label, [{ left: 33, top: 5, right: 58, bottom: 25 }], 100, 100), true);
+});
+
+test('2D labels stay anchored to the bedroom and balcony or are culled, never swapped', () => {
+  const [bedroom, balcony, living] = ['bedroom', 'balcony', 'living'].map(id => avalonDogpatch.rooms.find(r => r.id === id)!);
+  const project = ([x, z]: Point) => [420 + (x - 11.585) * 4.45, 108 + (20.75 - z) * 4.45];
+  const bedroomEdge = project(bedroom.vertices[2])[1];
+  const [bx, by] = project(bedroom.labelAt!);
+  const [ax, ay] = project(balcony.labelAt!);
+  const [lx, ly] = project(living.labelAt!);
+  const main = placeLabel(lx, ly, { width: 82, height: 26 }, [], 844, 216, false);
+  const bed = placeLabel(bx, by, { width: 52, height: 26 }, [main!.rect], 844, 216, false);
+  const deck = placeLabel(ax, ay, { width: 44, height: 15 }, [bed!.rect], 844, 216, false);
+  assert.equal(bed!.centerY, by);
+  assert.equal(deck!.centerY, ay);
+  assert.ok(deck!.centerY < bed!.centerY && deck!.rect.bottom < bedroomEdge && bed!.rect.top > bedroomEdge);
+  assert.equal(placeLabel(ax, ay, { width: 44, height: 40 }, [bed!.rect], 844, 216, false), undefined);
+  assert.equal(placeLabel(bx, by, { width: 50, height: 26 }, [bed!.rect], 844, 216, false), undefined);
 });
 
 test('plan scale selects a round distance and stays calibrated through zoom', () => {

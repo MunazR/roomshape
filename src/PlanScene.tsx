@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { apartmentMesh, disposeMeshes, planBounds } from './architecture';
 import { furnitureById } from './data/furniture';
 import { furnitureMesh, furniturePlanDetail } from './models';
-import { labelFits, planScale } from './scene-overlay';
+import { placeLabel, planScale } from './scene-overlay';
 import type { ScreenRect } from './scene-overlay';
 import { pointInRoom, roomForPreset, snapCoordinate } from './layout';
 import type { ApartmentPlan, Placement, Point } from './types/apartment';
@@ -106,7 +106,8 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, scale
     }
     labelRoot.append(node);
     const point = room.labelAt ?? room.vertices.reduce<Point>((out, [x,z]) => [out[0] + x / room.vertices.length, out[1] + z / room.vertices.length], [0, 0]);
-    return { node, point: fromPoint(point, .13), priority: secondary ? 0 : room.dimensionText ? 2 : 1, width: node.offsetWidth, height: node.offsetHeight };
+    return { node, point: fromPoint(point, .13), insideRoom: pointInRoom(point, room.vertices),
+      priority: secondary ? 0 : room.dimensionText ? 2 : 1, width: node.offsetWidth, height: node.offsetHeight };
   }).sort((a, b) => b.priority - a.priority);
   const labelResize = new ResizeObserver(entries => {
     for (const { target } of entries) {
@@ -402,25 +403,18 @@ function createStage(container: HTMLDivElement, labelRoot: HTMLDivElement, scale
     updateScale();
     const shown: ScreenRect[] = [];
     const labelsEnabled = current().labels;
+    const flat = camera === orthographic;
     for (const label of roomLabels) {
       const { node, point } = label;
-      if (!labelsEnabled) { node.style.visibility = 'hidden'; continue; }
+      if (!labelsEnabled || (flat && !label.insideRoom)) { node.style.visibility = 'hidden'; continue; }
       projected.copy(point).project(camera);
       const x = (projected.x + 1) * width / 2, y = (1 - projected.y) * height / 2;
-      let visible = false;
-      if (projected.z >= -1 && projected.z <= 1) {
-        const step = label.height + 4;
-        for (const offset of label.priority ? [0, -step, step] : [0]) {
-          const dy = y + offset;
-          const rect = { left: x - label.width / 2, right: x + label.width / 2, top: dy - label.height / 2, bottom: dy + label.height / 2 };
-          if (!labelFits(rect, shown, width, height)) continue;
-          shown.push(rect);
-          node.style.transform = `translate(${x}px,${dy}px) translate(-50%,-50%)`;
-          visible = true;
-          break;
-        }
+      const placement = projected.z >= -1 && projected.z <= 1 ? placeLabel(x, y, label, shown, width, height, !flat && label.priority > 0) : undefined;
+      if (placement) {
+        shown.push(placement.rect);
+        node.style.transform = `translate(${x}px,${placement.centerY}px) translate(-50%,-50%)`;
       }
-      node.style.visibility = visible ? 'visible' : 'hidden';
+      node.style.visibility = placement ? 'visible' : 'hidden';
     }
     raf = requestAnimationFrame(render);
   }

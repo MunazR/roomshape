@@ -11,6 +11,17 @@ export function labelFits(rect: ScreenRect, occupied: ScreenRect[], width: numbe
     rect.top >= other.bottom + gap || rect.bottom <= other.top - gap);
 }
 
+export function placeLabel(x: number, y: number, label: { width: number; height: number },
+  occupied: ScreenRect[], width: number, height: number, allowOffset: boolean) {
+  const step = label.height + 4;
+  for (const offset of allowOffset ? [0, -step, step] : [0]) {
+    const centerY = y + offset;
+    const rect = { left: x - label.width / 2, right: x + label.width / 2,
+      top: centerY - label.height / 2, bottom: centerY + label.height / 2 };
+    if (labelFits(rect, occupied, width, height)) return { centerY, rect };
+  }
+}
+
 export function planScale(pixelsPerFoot: number) {
   if (!Number.isFinite(pixelsPerFoot) || pixelsPerFoot <= 0) return;
   const distances = [.5, 1, 2, 5, 10, 20, 50, 100, 200, 500];
