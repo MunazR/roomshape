@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildApartment, fileSlug, parseApartment, pointInRoom, readStored, roomForPreset, rotateAngle, snapCoordinate, validPlacements } from '../src/layout.ts';
 import { avalonDogpatch } from '../src/data/apartments/avalon-dogpatch.ts';
+import { avalonDogpatch00a209 } from '../src/data/apartments/avalon-dogpatch-00a-209.ts';
 import { furnitureById } from '../src/data/furniture.ts';
 import { oneBedroomTemplate } from '../src/data/room-templates.ts';
 import { addFurnitureSet, restoreLayout } from '../src/comparison.ts';
@@ -117,11 +118,12 @@ test('plan scale selects a round distance and stays calibrated through zoom', ()
   assert.equal(planScale(NaN), undefined);
 });
 
+const area = (v: Point[]) => Math.abs(v.reduce((sum, [x, z], i) => {
+  const [a, b] = v[(i + 1) % v.length];
+  return sum + x * b - z * a;
+}, 0)) / 2;
+
 test('Avalon interior area, bedroom envelope, and access match the reference', () => {
-  const area = (v: Point[]) => Math.abs(v.reduce((sum, [x, z], i) => {
-    const [a, b] = v[(i + 1) % v.length];
-    return sum + x * b - z * a;
-  }, 0)) / 2;
   const interior = avalonDogpatch.rooms.filter(r => r.id !== 'balcony').reduce((sum, r) => sum + area(r.vertices), 0);
   assert.ok(interior >= 760 && interior <= 805, `Interior is ${interior.toFixed(1)} sq ft`);
   const bedroom = roomForPreset(avalonDogpatch, 'bedroom')!;
@@ -136,6 +138,18 @@ test('Avalon interior area, bedroom envelope, and access match the reference', (
     w.openings!.every(o => w.start[1] + o.offset > lower[1])));
   assert.equal(avalonDogpatch.walls.flatMap(w => w.openings ?? []).filter(o => o.type === 'window').length, 7);
   assert.deepEqual([...fitWarnings(avalonDogpatch.defaultFurniture, fitObstacles(avalonDogpatch))], []);
+});
+
+test('Avalon #00A-209 matches the advertised area and fits the full furniture set', () => {
+  const plan = avalonDogpatch00a209;
+  const interior = plan.rooms.reduce((sum, room) => sum + area(room.vertices), 0);
+  assert.ok(interior >= 650 && interior <= 685, `Interior is ${interior.toFixed(1)} sq ft`);
+  assert.ok(Math.abs(area(roomForPreset(plan, 'bedroom')!.vertices) - (10 + 2 / 12) * (11 + 7 / 12)) < .01);
+  assert.ok(Math.abs(area(roomForPreset(plan, 'living')!.vertices) - (10 + 11 / 12) * 15.75) < .01);
+  const visible = plan.defaultFurniture.filter(piece => !piece.hidden).map(piece => piece.catalogId);
+  assert.deepEqual(visible.sort(), avalonDogpatch.defaultFurniture.map(piece => piece.catalogId).sort());
+  assert.equal(visible.length, 13);
+  assert.deepEqual([...fitWarnings(plan.defaultFurniture, fitObstacles(plan))], []);
 });
 
 test('fit warnings measure rotated dimensions against furniture and wall solids, not doorways', () => {
